@@ -15,8 +15,10 @@
 #
 # Requirements:
 # - Bash 4.4+
+# - Arch Linux
 # - sudo
-# - pacman
+# - pacman-conf
+# - sha256sum
 #
 
 set -Eeuo pipefail
@@ -29,6 +31,8 @@ readonly SCRIPT_DIR="$(
 readonly PACMAN_CONF="/etc/pacman.conf"
 
 TEMP_CONFIG=""
+TRANSFORMED_CONFIG=""
+ORIGINAL_HASH=""
 
 # ------------------------------------------------------------
 # Shared functions
@@ -53,6 +57,10 @@ cleanup() {
         sudo rm -f -- "${TEMP_CONFIG}" || true
     fi
 
+    if [[ -n "${TRANSFORMED_CONFIG}" ]]; then
+        sudo rm -f -- "${TRANSFORMED_CONFIG}" || true
+    fi
+
     return "${status}"
 }
 
@@ -68,15 +76,13 @@ if [[ "${EUID}" -eq 0 ]]; then
     exit 1
 fi
 
-if ! command -v sudo >/dev/null 2>&1; then
-    printf '%s sudo is required.\n' "${ERROR}" >&2
-    exit 1
-fi
-
-if ! command -v pacman-conf >/dev/null 2>&1; then
-    printf '%s pacman-conf is required.\n' "${ERROR}" >&2
-    exit 1
-fi
+for command_name in sudo pacman-conf sha256sum awk; do
+    if ! command -v "${command_name}" >/dev/null 2>&1; then
+        printf '%s Required command not found: %s\n' \
+            "${ERROR}" "${command_name}" >&2
+        exit 1
+    fi
+done
 
 if [[ ! -f "${PACMAN_CONF}" ]]; then
     printf '%s Configuration file not found: %s\n' \
@@ -90,108 +96,151 @@ if [[ -L "${PACMAN_CONF}" ]]; then
     exit 1
 fi
 
+if ! sudo -v; then
+    printf '%s Could not authenticate with sudo.\n' "${ERROR}" >&2
+    exit 1
+fi
+
 printf '\n%s Configuring pacman options.\n' "${NOTE}"
 
-# Request elevated privileges before making changes.
-sudo -v
+# ------------------------------------------------------------
+# Capture original configuration state
+# ------------------------------------------------------------
+
+ORIGINAL_HASH="$(
+    sudo sha256sum "${PACMAN_CONF}" |
+        awk '{ print $1 }'
+)"
+
+if [[ -z "${ORIGINAL_HASH}" ]]; then
+    printf '%s Could not calculate the original configuration hash.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
 
 # ------------------------------------------------------------
 # Create staged configuration
 # ------------------------------------------------------------
 
-TEMP_CONFIG="$(sudo mktemp /etc/pacman.conf.XXXXXX)" || {
-    printf '%s Failed to create temporary configuration file.\n' \
+TEMP_CONFIG="$(sudo mktemp /etc/pacman.conf.XXXXXX)"
+TRANSFORMED_CONFIG="$(sudo mktemp /etc/pacman.conf.XXXXXX)"
+
+if [[ -z "${TEMP_CONFIG}" || -z "${TRANSFORMED_CONFIG}" ]]; then
+    printf '%s Failed to create temporary configuration files.\n' \
         "${ERROR}" >&2
     exit 1
-}
+fi
 
-# Preserve the original configuration file's permissions and ownership.
 sudo cp -p -- "${PACMAN_CONF}" "${TEMP_CONFIG}" || {
     printf '%s Failed to stage pacman.conf.\n' "${ERROR}" >&2
     exit 1
 }
 
 # ------------------------------------------------------------
-# Enable selected options
+# Transform [options] section
 # ------------------------------------------------------------
 
-options=(
-    Color
-    CheckSpace
-    VerbosePkgLists
-    ParallelDownloads
-)
+printf '\n%s Updating the pacman [options] section.\n' "${INFO}"
 
-for option in "${options[@]}"; do
-    # Uncomment only the exact option directive.
-    # Existing values, such as ParallelDownloads = 5, are preserved.
-    if sudo grep -Eq \
-        "^[[:space:]]*#[[:space:]]*${option}([[:space:]]*=|[[:space:]]*$)" \
-        "${TEMP_CONFIG}"; then
+if ! sudo awk '
+BEGIN {
+    in_options = 0
+    found_options = 0
+    found_ilovecandy = 0
+}
 
-        sudo sed -E -i \
-            "s/^[[:space:]]*#[[:space:]]*(${option})([[:space:]]*=|[[:space:]]*$)/\1\2/" \
-            "${TEMP_CONFIG}"
+/^[[:space:]]*\[[^]]+\][[:space:]]*$/ {
+    if (in_options && !found_ilovecandy) {
+        print "ILoveCandy"
+        found_ilovecandy = 1
+    }
 
-        printf '%s Enabled pacman option: %s\n' \
-            "${CAT}" "${option}"
+    in_options = ($0 ~ /^[[:space:]]*\[options\][[:space:]]*$/)
 
-    elif sudo grep -Eq \
-        "^[[:space:]]*${option}([[:space:]]*=|[[:space:]]*$)" \
-        "${TEMP_CONFIG}"; then
+    if (in_options) {
+        found_options = 1
+    }
 
-        printf '%s Pacman option already enabled: %s\n' \
-            "${INFO}" "${option}"
+    print
+    next
+}
 
-    else
-        printf '%s Option not found in pacman.conf: %s\n' \
-            "${WARN}" "${option}"
-    fi
-done
+in_options {
+    # Uncomment selected pacman directives.
+    if ($0 ~ /^[[:space:]]*#[[:space:]]*(Color|CheckSpace|VerbosePkgLists|ParallelDownloads)([[:space:]]*=|[[:space:]]*$)/) {
+        sub(/^([[:space:]]*)#[[:space:]]*/, "\\1")
+        print
+        next
+    }
 
-# ------------------------------------------------------------
-# Enable ILoveCandy
-# ------------------------------------------------------------
+    # Uncomment ILoveCandy if it is already present but commented.
+    if ($0 ~ /^[[:space:]]*#[[:space:]]*ILoveCandy([[:space:]]|$)/) {
+        sub(/^([[:space:]]*)#[[:space:]]*/, "\\1")
+        found_ilovecandy = 1
+        print
+        next
+    }
 
-if sudo grep -Eq \
-    '^[[:space:]]*ILoveCandy([[:space:]]|$)' \
-    "${TEMP_CONFIG}"; then
+    # Preserve an existing active ILoveCandy directive.
+    if ($0 ~ /^[[:space:]]*ILoveCandy([[:space:]]|$)/) {
+        found_ilovecandy = 1
+    }
+}
 
-    printf '%s ILoveCandy is already enabled.\n' "${INFO}"
+{
+    print
+}
 
-else
-    if sudo grep -Eq \
-        '^[[:space:]]*ParallelDownloads([[:space:]]*=|[[:space:]]*$)' \
-        "${TEMP_CONFIG}"; then
+END {
+    if (!found_options) {
+        exit 2
+    }
 
-        sudo sed -E -i \
-            '/^[[:space:]]*ParallelDownloads([[:space:]]*=|[[:space:]]*$)/a ILoveCandy' \
-            "${TEMP_CONFIG}"
+    if (!found_ilovecandy) {
+        print "ILoveCandy"
+    }
+}
+' "${TEMP_CONFIG}" |
+    sudo tee "${TRANSFORMED_CONFIG}" >/dev/null; then
 
-    elif sudo grep -Eq \
-        '^[[:space:]]*\[options\][[:space:]]*$' \
-        "${TEMP_CONFIG}"; then
-
-        sudo sed -i \
-            '/^[[:space:]]*\[options\][[:space:]]*$/a ILoveCandy' \
-            "${TEMP_CONFIG}"
-
-    else
-        printf '%s Could not locate the pacman [options] section.\n' \
-            "${ERROR}" >&2
-        exit 1
-    fi
-
-    printf '%s Enabled ILoveCandy.\n' "${CAT}"
+    printf '%s Failed to update the pacman [options] section.\n' \
+        "${ERROR}" >&2
+    exit 1
 fi
+
+# ------------------------------------------------------------
+# Preserve file metadata
+# ------------------------------------------------------------
+
+sudo chmod --reference="${PACMAN_CONF}" "${TRANSFORMED_CONFIG}"
+sudo chown --reference="${PACMAN_CONF}" "${TRANSFORMED_CONFIG}"
 
 # ------------------------------------------------------------
 # Validate staged configuration
 # ------------------------------------------------------------
 
-if ! sudo pacman-conf --config "${TEMP_CONFIG}" Color >/dev/null; then
-    printf '%s Staged pacman configuration validation failed.\n' \
+printf '\n%s Validating staged pacman configuration.\n' "${INFO}"
+
+if ! sudo pacman-conf --config "${TRANSFORMED_CONFIG}" >/dev/null; then
+    printf '%s Staged pacman configuration is invalid.\n' \
         "${ERROR}" >&2
+    exit 1
+fi
+
+# ------------------------------------------------------------
+# Detect concurrent modifications
+# ------------------------------------------------------------
+
+CURRENT_HASH="$(
+    sudo sha256sum "${PACMAN_CONF}" |
+        awk '{ print $1 }'
+)"
+
+if [[ "${CURRENT_HASH}" != "${ORIGINAL_HASH}" ]]; then
+    printf '%s pacman.conf changed during this operation.\n' \
+        "${ERROR}" >&2
+    printf '%s Refusing to overwrite newer configuration changes.\n' \
+        "${WARN}" >&2
     exit 1
 fi
 
@@ -201,20 +250,19 @@ fi
 
 printf '\n%s Applying pacman configuration.\n' "${INFO}"
 
-# Both files are on /etc, so mv performs a same-filesystem replacement.
-sudo mv -f -- "${TEMP_CONFIG}" "${PACMAN_CONF}" || {
+if ! sudo mv -f -- "${TRANSFORMED_CONFIG}" "${PACMAN_CONF}"; then
     printf '%s Failed to apply pacman configuration.\n' \
         "${ERROR}" >&2
     exit 1
-}
+fi
 
-TEMP_CONFIG=""
-
-printf '\n%s Pacman configuration updated successfully.\n' "${OK}"
+TRANSFORMED_CONFIG=""
 
 # ------------------------------------------------------------
 # Completion
 # ------------------------------------------------------------
 
-printf '\n%s Repository synchronization is managed separately by the parent installer.\n' \
+printf '\n%s Pacman configuration updated successfully.\n' "${OK}"
+
+printf '%s Repository synchronization remains the responsibility of the parent installer.\n' \
     "${INFO}"
