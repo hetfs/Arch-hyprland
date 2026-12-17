@@ -1,37 +1,117 @@
-#!/bin/bash
-# base-devel + archlinux-keyring #
+#!/usr/bin/env bash
+#
+# HETFS Arch-Hyprland Installer
+# Base system dependencies
+#
+# Responsibility:
+# - Install archlinux-keyring.
+# - Install base-devel.
+# - Install findutils.
+#
+# The parent installer owns:
+# - Execution order
+# - Logging
+# - System update policy
+# - Installation orchestration
+#
+# Requirements:
+# - Bash 4.4+
+# - Arch Linux
+# - pacman
+# - sudo
+#
 
-base=(
-  base-devel
-  archlinux-keyring
-  findutils
+set -Eeuo pipefail
+
+readonly SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd
+)"
+
+# Install the keyring first, followed by build tools and utilities.
+readonly -a BASE_PACKAGES=(
+    archlinux-keyring
+    base-devel
+    findutils
 )
 
-## WARNING: DO NOT EDIT BEYOND THIS LINE IF YOU DON'T KNOW WHAT YOU ARE DOING! ##
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ------------------------------------------------------------
+# Shared functions
+# ------------------------------------------------------------
 
-# Change the working directory to the parent directory of the script
-PARENT_DIR="$SCRIPT_DIR/.."
-cd "$PARENT_DIR" || {
-  echo "${ERROR} Failed to change directory to $PARENT_DIR"
-  exit 1
-}
-
-# Source the global functions script
-if ! source "$(dirname "$(readlink -f "$0")")/Global_functions.sh"; then
-  echo "Failed to source Global_functions.sh"
-  exit 1
+if [[ ! -f "${SCRIPT_DIR}/Global_functions.sh" ]]; then
+    printf '[ERROR] Global_functions.sh was not found.\n' >&2
+    exit 1
 fi
 
-# Set the name of the log file to include the current date and time
-LOG="Install-Logs/install-$(date +%d-%H%M%S)_base.log"
+# shellcheck source=install-scripts/Global_functions.sh
+source "${SCRIPT_DIR}/Global_functions.sh"
 
-# Installation of main components with pacman
-echo -e "\nInstalling ${SKY_BLUE}base-devel${RESET} and ${SKY_BLUE}archlinux-keyring${RESET}..."
+# ------------------------------------------------------------
+# Validation
+# ------------------------------------------------------------
 
-for PKG1 in "${base[@]}"; do
-  echo "Installing $PKG1 with pacman..."
-  install_package_pacman "$PKG1" "$LOG"
+if [[ "${EUID}" -eq 0 ]]; then
+    printf '%s Do not run this script as root. Use your regular user account.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
+
+if [[ ! -f /etc/arch-release ]]; then
+    printf '%s This script requires Arch Linux.\n' "${ERROR}" >&2
+    exit 1
+fi
+
+for command_name in pacman sudo; do
+    if ! command -v "${command_name}" >/dev/null 2>&1; then
+        printf '%s Required command not found: %s\n' \
+            "${ERROR}" "${command_name}" >&2
+        exit 1
+    fi
 done
 
-printf "\n%.0s" {1..1}
+# Validate sudo access before starting package installation.
+if ! sudo -v; then
+    printf '%s Could not authenticate with sudo.\n' "${ERROR}" >&2
+    exit 1
+fi
+
+# ------------------------------------------------------------
+# Install base packages
+# ------------------------------------------------------------
+
+printf '\n%s Installing foundational Arch Linux packages.\n' "${NOTE}"
+
+for package in "${BASE_PACKAGES[@]}"; do
+    printf '\n%s Installing %s.\n' "${INFO}" "${package}"
+
+    if ! install_package_pacman "${package}"; then
+        printf '\n%s Failed to install %s.\n' \
+            "${ERROR}" "${package}" >&2
+        exit 1
+    fi
+
+    printf '%s Package available: %s\n' "${OK}" "${package}"
+done
+
+# ------------------------------------------------------------
+# Verification
+# ------------------------------------------------------------
+
+printf '\n%s Verifying foundational packages.\n' "${INFO}"
+
+for package in "${BASE_PACKAGES[@]}"; do
+    if ! pacman -Q "${package}" >/dev/null 2>&1; then
+        printf '%s Package verification failed: %s\n' \
+            "${ERROR}" "${package}" >&2
+        exit 1
+    fi
+
+    printf '%s Verified: %s\n' "${OK}" "${package}"
+done
+
+# ------------------------------------------------------------
+# Completion
+# ------------------------------------------------------------
+
+printf '\n%s Foundational package installation completed.\n' "${OK}"
