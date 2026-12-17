@@ -1,533 +1,1201 @@
-#!/bin/bash
 
-# ╔════════════════════════════════════════════════════════════╗
-# ║             ARCH - HYPRLAND INSTALL SCRIPT                 ║
-# ║       Repo: https://github.com/hetfs/Arch-hyprland         ║
-# ╚════════════════════════════════════════════════════════════╝
-
-#################################################################
-# 🚀 Arch-Hyprland Auto Setup
+#!/usr/bin/env bash
 #
-# Automate your perfect Arch-Hyprland environment.
-# Pre-configured, polished, and ready to fly in minutes.
-# Builds a battle-tested Hyprland desktop on Arch Linux with:
-#   ✔️ Core packages & dependencies
-#   ✔️ Wayland compositing (Hyprland)
-#   ✔️ Keybinds, gestures & workspace tweaks
-#   ✔️ Fonts, theming & dotfiles integration
-#   ✔️ Developer-ready tools
+# HETFS Arch-Hyprland Installer
 #
-# Run this script on a fresh Arch system to bootstrap everything.
-###################################################################
+# Repository: https://github.com/hetfs/Arch-hyprland
+# Minimum Bash: 4.4
+#
+# Usage:
+#   ./install.sh
+#   ./install.sh --preset presets/default.conf
+#   ./install.sh --help
+#
+# Preset format:
+#   gtk_themes=ON
+#   bluetooth=OFF
+#   dots=ON
+#
+# Presets contain configuration data only. They are never sourced.
+#
 
-set -e # Exit on any error
-set -u # Treat unset variables as errors
+set -Eeuo pipefail
+IFS=$' \t\n'
 
-clear
+# ============================================================
+# Constants and paths
+# ============================================================
 
-# Color definitions
-readonly OK="$(tput setaf 2)[OK]$(tput sgr0)"
-readonly ERROR="$(tput setaf 1)[ERROR]$(tput sgr0)"
-readonly NOTE="$(tput setaf 3)[NOTE]$(tput sgr0)"
-readonly INFO="$(tput setaf 4)[INFO]$(tput sgr0)"
-readonly WARN="$(tput setaf 1)[WARN]$(tput sgr0)"
-readonly CAT="$(tput setaf 6)[ACTION]$(tput sgr0)"
-readonly MAGENTA="$(tput setaf 5)"
-readonly ORANGE="$(tput setaf 214)"
-readonly WARNING="$(tput setaf 1)"
-readonly YELLOW="$(tput setaf 3)"
-readonly GREEN="$(tput setaf 2)"
-readonly BLUE="$(tput setaf 4)"
-readonly SKY_BLUE="$(tput setaf 6)"
-readonly RESET="$(tput sgr0)"
+readonly MIN_BASH_MAJOR=4
+readonly MIN_BASH_MINOR=4
 
-# Create Directory for Install Logs
-readonly LOG_DIR="Install-Logs"
-if [ ! -d "$LOG_DIR" ]; then
-  mkdir -p "$LOG_DIR"
-fi
+readonly SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+    pwd -P
+)"
 
-# Set the name of the log file
-readonly LOG="$LOG_DIR/01-Hyprland-Install-Scripts-$(date +%d-%H%M%S).log"
+readonly SCRIPT_DIRECTORY="${SCRIPT_DIR}/install-scripts"
+readonly LOG_DIR="${SCRIPT_DIR}/Install-Logs"
+readonly ASSETS_DIR="${SCRIPT_DIR}/assets"
 
-# Logging function
+readonly LOG="${LOG_DIR}/01-Hyprland-Install-Scripts-$(date +%Y%m%d-%H%M%S).log"
+
+PRESET_FILE=""
+
+# ============================================================
+# Runtime state
+# ============================================================
+
+declare -a options=()
+declare -a active_services=()
+
+aur_helper=""
+
+gtk_themes="OFF"
+bluetooth="OFF"
+thunar="OFF"
+quickshell="OFF"
+sddm="OFF"
+sddm_theme="OFF"
+xdph="OFF"
+zsh="OFF"
+pokemon="OFF"
+rog="OFF"
+dots="OFF"
+input_group="OFF"
+nvidia="OFF"
+nouveau="OFF"
+
+# ============================================================
+# Bash version validation
+# ============================================================
+
+check_bash_version() {
+    if (( BASH_VERSINFO[0] < MIN_BASH_MAJOR )) ||
+       (( BASH_VERSINFO[0] == MIN_BASH_MAJOR &&
+          BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
+
+        printf '[ERROR] Bash >= %s.%s is required. Found: %s\n' \
+            "$MIN_BASH_MAJOR" \
+            "$MIN_BASH_MINOR" \
+            "$BASH_VERSION" >&2
+
+        exit 1
+    fi
+}
+
+# ============================================================
+# Terminal colors
+# ============================================================
+
+OK=""
+ERROR=""
+NOTE=""
+INFO=""
+WARN=""
+CAT=""
+
+MAGENTA=""
+YELLOW=""
+GREEN=""
+BLUE=""
+SKY_BLUE=""
+RESET=""
+
+initialize_colors() {
+    [[ -t 1 ]] || return 0
+    [[ -n "${TERM:-}" ]] || return 0
+    command -v tput >/dev/null 2>&1 || return 0
+
+    local colors
+
+    colors="$(tput colors 2>/dev/null)" || return 0
+    (( colors >= 8 )) || return 0
+
+    local green red yellow blue cyan magenta reset
+
+    green="$(tput setaf 2)"
+    red="$(tput setaf 1)"
+    yellow="$(tput setaf 3)"
+    blue="$(tput setaf 4)"
+    cyan="$(tput setaf 6)"
+    magenta="$(tput setaf 5)"
+    reset="$(tput sgr0)"
+
+    OK="${green}[OK]${reset}"
+    ERROR="${red}[ERROR]${reset}"
+    NOTE="${yellow}[NOTE]${reset}"
+    INFO="${blue}[INFO]${reset}"
+    WARN="${yellow}[WARN]${reset}"
+    CAT="${cyan}[ACTION]${reset}"
+
+    MAGENTA="$magenta"
+    YELLOW="$yellow"
+    GREEN="$green"
+    BLUE="$blue"
+    SKY_BLUE="$cyan"
+    RESET="$reset"
+}
+
+# ============================================================
+# Logging
+# ============================================================
+
+strip_ansi() {
+    sed -E $'s/\x1B\\[[0-9;]*[[:alpha:]]//g'
+}
+
 log_message() {
-  echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" | tee -a "$LOG"
+    local message="$1"
+    local timestamp plain
+
+    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+
+    plain="$(printf '%s' "$message" | strip_ansi)"
+
+    printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
+
+    printf '%s - %s\n' "$timestamp" "$message"
 }
 
-# Check if running as root
+initialize_logging() {
+    mkdir -p -- "$LOG_DIR"
+
+    touch -- "$LOG"
+
+    # Best-effort rotation. Never allow rotation failure to
+    # interrupt an installation.
+    find "$LOG_DIR" \
+        -maxdepth 1 \
+        -type f \
+        -name '*.log' \
+        -mtime +30 \
+        -delete 2>/dev/null || true
+}
+
+blank() {
+    local count="${1:-1}"
+    local i
+
+    for (( i = 0; i < count; i++ )); do
+        printf '\n'
+    done
+}
+
+clear_screen() {
+    if [[ -t 1 && -n "${TERM:-}" ]]; then
+        clear 2>/dev/null || true
+    fi
+}
+
+# ============================================================
+# Error handling
+# ============================================================
+
+handle_error() {
+    local rc=$?
+    local line="${BASH_LINENO[0]:-$LINENO}"
+
+    trap - ERR
+
+    printf '\n[FATAL] Command failed with exit code %s at line %s.\n' \
+        "$rc" "$line" >&2
+
+    if [[ -f "$LOG" ]]; then
+        log_message "${ERROR} Installation aborted at line ${line}. Exit code: ${rc}"
+        log_message "${NOTE} Check the installation log: ${LOG}"
+    fi
+
+    exit "$rc"
+}
+
+handle_exit() {
+    local rc=$?
+
+    if (( rc != 0 )) && [[ -f "$LOG" ]]; then
+        log_message "${ERROR} Installer exited with status ${rc}."
+    fi
+}
+
+trap handle_error ERR
+trap handle_exit EXIT
+
+# ============================================================
+# System preflight
+# ============================================================
+
 check_root() {
-  if [[ $EUID -eq 0 ]]; then
-    log_message "${ERROR} This script should ${WARNING}NOT${RESET} be executed as root!! Exiting......."
-    printf "\n%.0s" {1..2}
-    exit 1
-  fi
+    if (( EUID == 0 )); then
+        printf '[ERROR] Do not execute this installer as root.\n' >&2
+        printf 'Run it using your normal user account.\n' >&2
+        exit 1
+    fi
 }
 
-# Check if PulseAudio is installed
+check_arch() {
+    if [[ ! -f /etc/arch-release ]] &&
+       ! grep -Eq '^ID="?arch"?$' /etc/os-release 2>/dev/null; then
+
+        printf '[ERROR] This installer supports Arch Linux only.\n' >&2
+        exit 1
+    fi
+}
+
+check_sudo() {
+    if ! command -v sudo >/dev/null 2>&1; then
+        printf '[ERROR] sudo is required but not installed.\n' >&2
+        exit 1
+    fi
+
+    log_message "${NOTE} Validating sudo permissions..."
+
+    if ! sudo -v; then
+        log_message "${ERROR} Sudo authentication failed."
+        exit 1
+    fi
+}
+
 check_pulseaudio() {
-  if pacman -Qq | grep -qw '^pulseaudio$'; then
-    log_message "$ERROR PulseAudio is detected as installed. Uninstall it first or edit install.sh on line 211 (execute_script 'pipewire.sh')."
-    printf "\n%.0s" {1..2}
-    exit 1
-  fi
+    if pacman -Qq pulseaudio >/dev/null 2>&1; then
+        log_message "${ERROR} PulseAudio is installed."
+
+        log_message "${NOTE} Resolve the PulseAudio/ PipeWire conflict before continuing."
+
+        exit 1
+    fi
 }
 
-# Check and install base-devel
+# ============================================================
+# Package management
+# ============================================================
+
 install_base_devel() {
-  if pacman -Q base-devel &>/dev/null; then
-    log_message "base-devel is already installed."
-  else
-    log_message "$NOTE Install base-devel.........."
-    if sudo pacman -S --noconfirm base-devel; then
-      log_message "👌 ${OK} base-devel has been installed successfully."
+    log_message "${NOTE} Ensuring base-devel is installed..."
+
+    # base-devel is a package group, not a single package.
+    # pacman --needed safely skips already-installed packages.
+
+    if sudo pacman -S --needed --noconfirm base-devel; then
+        log_message "${OK} base-devel is available."
     else
-      log_message "❌ $ERROR base-devel not found nor cannot be installed."
-      log_message "$ACTION Please install base-devel manually before running this script... Exiting"
-      exit 1
+        log_message "${ERROR} Failed to install base-devel."
+        exit 1
     fi
-  fi
 }
 
-# Install whiptail if not present
 install_whiptail() {
-  if ! command -v whiptail >/dev/null; then
-    log_message "${NOTE} - whiptail is not installed. Installing..."
-    sudo pacman -S --noconfirm libnewt
-    printf "\n%.0s" {1..1}
-  fi
+    if command -v whiptail >/dev/null 2>&1; then
+        log_message "${OK} whiptail is already available."
+        return 0
+    fi
+
+    log_message "${NOTE} Installing whiptail through libnewt..."
+
+    sudo pacman -S --needed --noconfirm libnewt
+
+    if ! command -v whiptail >/dev/null 2>&1; then
+        log_message "${ERROR} whiptail installation could not be verified."
+        exit 1
+    fi
+
+    log_message "${OK} whiptail installed successfully."
 }
 
-# Install pciutils if not present
 install_pciutils() {
-  if ! pacman -Qs pciutils >/dev/null; then
-    log_message "${NOTE} - pciutils is not installed. Installing..."
-    sudo pacman -S --noconfirm pciutils
-    printf "\n%.0s" {1..1}
-  fi
+    if pacman -Qq pciutils >/dev/null 2>&1; then
+        log_message "${OK} pciutils is already installed."
+        return 0
+    fi
+
+    log_message "${NOTE} Installing pciutils..."
+
+    sudo pacman -S --needed --noconfirm pciutils
+
+    if ! pacman -Qq pciutils >/dev/null 2>&1; then
+        log_message "${ERROR} pciutils installation could not be verified."
+        exit 1
+    fi
+
+    log_message "${OK} pciutils installed successfully."
 }
 
-# Function to execute a script
-execute_script() {
-  local script="$1"
-  local script_path="$script_directory/$script"
+# ============================================================
+# Preset configuration
+# ============================================================
 
-  if [ -f "$script_path" ]; then
-    chmod +x "$script_path"
-    if [ -x "$script_path" ]; then
-      log_message "Executing script: $script"
-      env "$script_path"
-    else
-      log_message "Failed to make script '$script' executable."
-    fi
-  else
-    log_message "Script '$script' not found in '$script_directory'."
-  fi
-}
-
-# Function to load preset file
-load_preset() {
-  if [ -f "$1" ]; then
-    log_message "✅ Loading preset: $1"
-    source "$1"
-  else
-    log_message "⚠️ Preset file not found: $1. Using default values."
-  fi
-}
-
-# Check if any login services are running
-check_services_running() {
-  local services=("gdm.service" "gdm3.service" "lightdm.service" "lxdm.service")
-  active_services=()
-
-  for svc in "${services[@]}"; do
-    if systemctl is-active --quiet "$svc"; then
-      active_services+=("$svc")
-    fi
-  done
-
-  return $((${#active_services[@]} > 0 ? 0 : 1))
-}
-
-# Main execution
-main() {
-  check_root
-  check_pulseaudio
-  install_base_devel
-  install_whiptail
-
-  clear
-
-  printf "\n%.0s" {1..2}
-  echo -e "\e[35m
-   =======================================================
-                ARCH - HYPRLAND INSTALL SCRIPT
-   =======================================================
-    \e[0m"
-  printf "\n%.0s" {1..1}
-
-  # Welcome message
-  whiptail --title "ARCH - HYPRLAND INSTALL SCRIPT" \
-    --msgbox "WELCOME TO ARCH - HYPRLAND INSTALL SCRIPT!!!\n\n\
- ATTENTION: Run a full system update and Reboot first (Highly Recommended).\n\n\
- NOTE: On VMs, enable 3D acceleration or Hyprland may NOT start!" \
-    15 80
-
-  # Ask if the user wants to proceed
-  if ! whiptail --title "Proceed with Installation?" --yesno "Would you like to proceed?" 7 50; then
-    log_message "❌ ${INFO} You 🫵 chose ${YELLOW}NOT${RESET} to proceed. ${YELLOW}Exiting...${RESET}"
-    echo -e "\n"
-    exit 1
-  fi
-
-  log_message "👌 ${OK} 🇬🇭 ${MAGENTA}HETFS${RESET} ${SKY_BLUE}lets continue with the installation...${RESET}"
-  sleep 1
-  printf "\n%.0s" {1..1}
-
-  install_pciutils
-
-  # Path to the install-scripts directory
-  readonly script_directory="install-scripts"
-
-  # Default values for options
-  local gtk_themes="OFF"
-  local bluetooth="OFF"
-  local thunar="OFF"
-  local quickshell="OFF"
-  local sddm="OFF"
-  local sddm_theme="OFF"
-  local xdph="OFF"
-  local zsh="OFF"
-  local pokemon="OFF"
-  local rog="OFF"
-  local dots="OFF"
-  local input_group="OFF"
-  local nvidia="OFF"
-  local nouveau="OFF"
-
-  # Load preset if specified
-  if [[ "${1:-}" == "--preset" && -n "${2:-}" ]]; then
-    load_preset "$2"
-  fi
-
-  # Check for AUR helper
-  local aur_helper=""
-  if ! command -v yay &>/dev/null && ! command -v paru &>/dev/null; then
-    log_message "${CAT} - Neither yay nor paru found. Asking 🗣️ USER to select..."
-    while true; do
-      aur_helper=$(whiptail --title "Neither Yay nor Paru is installed" --checklist \
-        "Neither Yay nor Paru is installed. Choose one AUR.\n\nNOTE: Select only 1 AUR helper!\nINFO: spacebar to select" 12 60 2 \
-        "yay" "AUR Helper yay" "OFF" \
-        "paru" "AUR Helper paru" "OFF" \
-        3>&1 1>&2 2>&3)
-
-      if [ $? -ne 0 ]; then
-        log_message "❌ ${INFO} You cancelled the selection. ${YELLOW}Goodbye!${RESET}"
-        exit 0
-      fi
-
-      if [ -z "$aur_helper" ]; then
-        whiptail --title "Error" --msgbox "You must select at least one AUR helper to proceed." 10 60 2
-        continue
-      fi
-
-      aur_helper=$(echo "$aur_helper" | tr -d '"' | tr -s ' ')
-
-      if [[ $(echo "$aur_helper" | wc -w) -ne 1 ]]; then
-        whiptail --title "Error" --msgbox "You must select exactly one AUR helper." 10 60 2
-        continue
-      else
-        break
-      fi
-    done
-    log_message "${INFO} - You selected: $aur_helper as your AUR helper"
-  else
-    log_message "${NOTE} - AUR helper is already installed. Skipping AUR helper selection."
-  fi
-
-  # Check for active login managers
-  if check_services_running; then
-    local active_list=$(printf "%s\n" "${active_services[@]}")
-    whiptail --title "Active non-SDDM login manager(s) detected" \
-      --msgbox "The following login manager(s) are active:\n\n$active_list\n\nIf you want to install SDDM and SDDM theme, stop and disable the active services above, reboot before running this script\n\nYour option to install SDDM and SDDM theme has now been removed\n\n- Ja " 23 80
-  fi
-
-  # Check for NVIDIA GPU
-  local nvidia_detected=false
-  if lspci | grep -i "nvidia" &>/dev/null; then
-    nvidia_detected=true
-    whiptail --title "NVIDIA GPU Detected" --msgbox "NVIDIA GPU detected in your system.\n\nNOTE: The script will install nvidia-dkms, nvidia-utils, and nvidia-settings if you chose to configure." 12 60
-  fi
-
-  # Check for input group
-  local input_group_detected=false
-  if ! groups "$(whoami)" | grep -q '\binput\b'; then
-    input_group_detected=true
-    whiptail --title "Input Group" --msgbox "You are not currently in the input group.\n\nAdding you to the input group might be necessary for the Waybar keyboard-state functionality." 12 60
-  fi
-
-  # Build options array
-  local options_command=(
-    whiptail --title "Select Options" --checklist "Choose options to install or configure\nNOTE: 'SPACEBAR' to select & 'TAB' key to change selection" 28 85 20
-  )
-
-  # Add NVIDIA options if detected
-  if [ "$nvidia_detected" == "true" ]; then
-    options_command+=(
-      "nvidia" "Do you want script to configure NVIDIA GPU?" "OFF"
-      "nouveau" "Do you want Nouveau to be blacklisted?" "OFF"
-    )
-  fi
-
-  # Add input group option if needed
-  if [ "$input_group_detected" == "true" ]; then
-    options_command+=(
-      "input_group" "Add your USER to input group for some waybar functionality?" "OFF"
-    )
-  fi
-
-  # Add SDDM options if no active login manager
-  if ! check_services_running; then
-    options_command+=(
-      "sddm" "Install & configure SDDM login manager?" "OFF"
-      "sddm_theme" "Download & Install Additional SDDM theme?" "OFF"
-    )
-  fi
-
-  # Add remaining options
-  options_command+=(
-    "gtk_themes" "Install GTK themes? (required for Dark/Light function)" "OFF"
-    "bluetooth" "Do you want script to configure Bluetooth?" "OFF"
-    "thunar" "Do you want Thunar file manager to be installed?" "OFF"
-    "quickshell" "Install quickshell for Desktop-Like Overview?" "OFF"
-    "xdph" "Install XDG-DESKTOP-PORTAL-HYPRLAND (for screen share)?" "OFF"
-    "zsh" "Install zsh shell with Oh-My-Zsh?" "OFF"
-    "pokemon" "Add Pokemon color scripts to your terminal?" "OFF"
-    "rog" "Are you installing on Asus ROG laptops?" "OFF"
-    "dots" "Download and install pre-configured HETFS Hyprland dotfiles?" "OFF"
-  )
-
-  # Get selected options
-  local selected_options=""
-  while true; do
-    selected_options=$("${options_command[@]}" 3>&1 1>&2 2>&3)
-
-    if [ $? -ne 0 ]; then
-      log_message "❌ ${INFO} You 🫵 cancelled the selection. ${YELLOW}Goodbye!${RESET}"
-      exit 0
-    fi
-
-    if [ -z "$selected_options" ]; then
-      whiptail --title "Warning" --msgbox "No options were selected. Please select at least one option." 10 60
-      continue
-    fi
-
-    selected_options=$(echo "$selected_options" | tr -d '"' | tr -s ' ')
-    IFS=' ' read -r -a options <<<"$selected_options"
-
-    # Check if dots option was selected
-    local dots_selected="OFF"
-    for option in "${options[@]}"; do
-      if [[ "$option" == "dots" ]]; then
-        dots_selected="ON"
-        break
-      fi
-    done
-
-    if [[ "$dots_selected" == "OFF" ]]; then
-      if ! whiptail --title "HETFS Hyprland Dot Files" --yesno \
-        "You have not selected to install the pre-configured HETFS Hyprland dotfiles.\n\nKindly NOTE that if you proceed without Dots, Hyprland will start with default vanilla Hyprland configuration and I won't be able to give you support.\n\nWould you like to continue install without KooL Hyprland Dots or return to choices/options?" \
-        --yes-button "Continue" --no-button "Return" 15 90; then
-        log_message "🔙 Returning to options..."
-        continue
-      else
-        log_message "${INFO} ⚠️ Continuing WITHOUT the dotfiles installation..."
-        printf "\n%.0s" {1..1}
-      fi
-    fi
-
-    # Confirmation
-    local confirm_message="You have selected the following options:\n\n"
-    for option in "${options[@]}"; do
-      confirm_message+=" - $option\n"
-    done
-    confirm_message+="\nAre you happy with these choices?"
-
-    if ! whiptail --title "Confirm Your Choices" --yesno "$(printf "%s" "$confirm_message")" 25 80; then
-      log_message "❌ ${SKY_BLUE}You're not 🫵 happy${RESET}. ${YELLOW}Returning to options...${RESET}"
-      continue
-    fi
-
-    log_message "👌 ${OK} You confirmed your choices. Proceeding with ${SKY_BLUE}HETFS 🇬🇭 Hyprland Installation...${RESET}"
-    break
-  done
-
-  printf "\n%.0s" {1..1}
-
-  # Execute installation scripts
-  execute_script "00-base.sh"
-  sleep 1
-  execute_script "pacman.sh"
-  sleep 1
-
-  # Install AUR helper if selected
-  if [ "$aur_helper" == "paru" ]; then
-    execute_script "paru.sh"
-  elif [ "$aur_helper" == "yay" ]; then
-    execute_script "yay.sh"
-  fi
-
-  sleep 1
-
-  # Install main components
-  log_message "${INFO} Installing ${SKY_BLUE}KooL Hyprland additional packages...${RESET}"
-  sleep 1
-  execute_script "01-hypr-pkgs.sh"
-
-  log_message "${INFO} Installing ${SKY_BLUE}pipewire and pipewire-audio...${RESET}"
-  sleep 1
-  execute_script "pipewire.sh"
-
-  log_message "${INFO} Installing ${SKY_BLUE}necessary fonts...${RESET}"
-  sleep 1
-  execute_script "fonts.sh"
-
-  log_message "${INFO} Installing ${SKY_BLUE}Hyprland...${RESET}"
-  sleep 1
-  execute_script "hyprland.sh"
-
-  # Process selected options
-  for option in "${options[@]}"; do
-    case "$option" in
-    sddm)
-      if check_services_running; then
-        local active_list=$(printf "%s\n" "${active_services[@]}")
-        whiptail --title "Error" --msgbox "One of the following login services is running:\n$active_list\n\nPlease stop & disable it or DO not choose SDDM." 12 60
-        exec "$0"
-      else
-        log_message "${INFO} Installing and configuring ${SKY_BLUE}SDDM...${RESET}"
-        execute_script "sddm.sh"
-      fi
-      ;;
-    nvidia)
-      log_message "${INFO} Configuring ${SKY_BLUE}nvidia stuff${RESET}"
-      execute_script "nvidia.sh"
-      ;;
-    nouveau)
-      log_message "${INFO} blacklisting ${SKY_BLUE}nouveau${RESET}"
-      execute_script "nvidia_nouveau.sh"
-      ;;
-    gtk_themes)
-      log_message "${INFO} Installing ${SKY_BLUE}GTK themes...${RESET}"
-      execute_script "gtk_themes.sh"
-      ;;
-    input_group)
-      log_message "${INFO} Adding user into ${SKY_BLUE}input group...${RESET}"
-      execute_script "InputGroup.sh"
-      ;;
-    quickshell)
-      log_message "${INFO} Installing ${SKY_BLUE}quickshell for Desktop Overview...${RESET}"
-      execute_script "quickshell.sh"
-      ;;
-    xdph)
-      log_message "${INFO} Installing ${SKY_BLUE}xdg-desktop-portal-hyprland...${RESET}"
-      execute_script "xdph.sh"
-      ;;
-    bluetooth)
-      log_message "${INFO} Configuring ${SKY_BLUE}Bluetooth...${RESET}"
-      execute_script "bluetooth.sh"
-      ;;
-    thunar)
-      log_message "${INFO} Installing ${SKY_BLUE}Thunar file manager...${RESET}"
-      execute_script "thunar.sh"
-      execute_script "thunar_default.sh"
-      ;;
-    sddm_theme)
-      log_message "${INFO} Downloading & Installing ${SKY_BLUE}Additional SDDM theme...${RESET}"
-      execute_script "sddm_theme.sh"
-      ;;
-    zsh)
-      log_message "${INFO} Installing ${SKY_BLUE}zsh with Oh-My-Zsh...${RESET}"
-      execute_script "zsh.sh"
-      ;;
-    pokemon)
-      log_message "${INFO} Adding ${SKY_BLUE}Pokemon color scripts to terminal...${RESET}"
-      execute_script "zsh_pokemon.sh"
-      ;;
-    rog)
-      log_message "${INFO} Installing ${SKY_BLUE}ROG laptop packages...${RESET}"
-      execute_script "rog.sh"
-      ;;
-    dots)
-      log_message "${INFO} Installing pre-configured ${SKY_BLUE}HETFS Hyprland dotfiles...${RESET}"
-      execute_script "dotfiles-main.sh"
-      ;;
-    *)
-      log_message "Unknown option: $option"
-      ;;
+is_valid_preset_key() {
+    case "$1" in
+        gtk_themes|bluetooth|thunar|quickshell|sddm|sddm_theme|\
+        xdph|zsh|pokemon|rog|dots|input_group|nvidia|nouveau)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
     esac
-  done
-
-  sleep 1
-
-  # Copy fastfetch config if needed
-  if [ ! -f "$HOME/.config/fastfetch/arch.png" ]; then
-    cp -r assets/fastfetch "$HOME/.config/"
-  fi
-
-  clear
-
-  # Final check
-  execute_script "02-Final-Check.sh"
-
-  printf "\n%.0s" {1..1}
-
-  # Check if Hyprland is installed
-  if pacman -Q hyprland &>/dev/null || pacman -Q hyprland-git &>/dev/null; then
-    printf "\n ${OK} 👌 Hyprland is installed. However, some essential packages may not be installed. Please see above!"
-    printf "\n${CAT} Ignore this message if it states ${YELLOW}All essential packages${RESET} are installed as per above\n"
-    sleep 2
-    printf "\n%.0s" {1..2}
-
-    printf "${SKY_BLUE}Thank you${RESET} 🫰 for using 🇬🇭 ${MAGENTA}HETFS's Hyprland Dots${RESET}. ${YELLOW}Enjoy and Have a good day!${RESET}"
-    printf "\n%.0s" {1..2}
-
-    printf "\n${NOTE} You can start Hyprland by typing ${SKY_BLUE}Hyprland${RESET} (IF SDDM is not installed) (note the capital H!).\n"
-    printf "\n${NOTE} However, it is ${YELLOW}highly recommended to reboot${RESET} your system.\n\n"
-
-    while true; do
-      echo -n "${CAT} Would you like to reboot now? (y/n): "
-      read HYP
-      HYP=$(echo "$HYP" | tr '[:upper:]' '[:lower:]')
-
-      case "$HYP" in
-      y | yes)
-        log_message "${INFO} Rebooting now..."
-        systemctl reboot
-        break
-        ;;
-      n | no)
-        log_message "👌 ${OK} You chose NOT to reboot"
-        printf "\n%.0s" {1..1}
-        if lspci | grep -i "nvidia" &>/dev/null; then
-          log_message "${INFO} HOWEVER ${YELLOW}NVIDIA GPU${RESET} detected. Reminder that you must REBOOT your SYSTEM..."
-          printf "\n%.0s" {1..1}
-        fi
-        break
-        ;;
-      *)
-        log_message "${WARN} Invalid response. Please answer with 'y' or 'n'."
-        ;;
-      esac
-    done
-  else
-    log_message "${WARN} Hyprland is NOT installed. Please check 00_CHECK-time_installed.log and other files in the Install-Logs/ directory..."
-    printf "\n%.0s" {1..3}
-    exit 1
-  fi
-
-  printf "\n%.0s" {1..2}
 }
 
-# Execute main function with all arguments
+load_preset() {
+    local preset="$1"
+    local abs
+    local line
+    local key
+    local value
+    local line_number=0
+
+    if [[ ! -f "$preset" ]]; then
+        log_message "${ERROR} Preset file not found: $preset"
+        return 1
+    fi
+
+    if ! abs="$(realpath -e -- "$preset")"; then
+        log_message "${ERROR} Unable to resolve preset path."
+        return 1
+    fi
+
+    # Only presets physically located inside the repository
+    # are accepted.
+    if [[ "$abs" != "${SCRIPT_DIR}/"* ]]; then
+        log_message "${ERROR} Preset must reside inside the repository."
+        return 1
+    fi
+
+    log_message "${INFO} Loading preset: $abs"
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        (( line_number += 1 ))
+
+        # Ignore blank lines and full-line comments.
+        [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+
+        # Only allow simple KEY=ON or KEY=OFF assignments.
+        # Never evaluate or execute preset contents.
+        if [[ ! "$line" =~ ^([a-z_]+)[[:space:]]*=[[:space:]]*(ON|OFF)[[:space:]]*$ ]]; then
+            log_message "${ERROR} Invalid preset syntax at line ${line_number}."
+            return 1
+        fi
+
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+
+        if ! is_valid_preset_key "$key"; then
+            log_message "${ERROR} Unsupported preset option: $key"
+            return 1
+        fi
+
+        printf -v "$key" '%s' "$value"
+
+    done < "$abs"
+
+    log_message "${OK} Preset loaded successfully."
+
+    return 0
+}
+
+# ============================================================
+# Display manager detection
+# ============================================================
+
+check_display_managers_running() {
+    local services=(
+        gdm.service
+        lightdm.service
+        lxdm.service
+        greetd.service
+        ly.service
+    )
+
+    active_services=()
+
+    local service
+
+    for service in "${services[@]}"; do
+        if systemctl is-active --quiet "$service" 2>/dev/null; then
+            active_services+=("$service")
+        fi
+    done
+
+    (( ${#active_services[@]} > 0 ))
+}
+
+# ============================================================
+# Hardware detection
+# ============================================================
+
+detect_nvidia() {
+    command -v lspci >/dev/null 2>&1 || return 1
+
+    lspci -nn 2>/dev/null | grep -qiE '\[10de:[[:xdigit:]]{4}\]'
+}
+
+detect_input_group() {
+    id -nG "$(id -un)" | tr ' ' '\n' | grep -qx 'input'
+}
+
+# ============================================================
+# Whiptail helpers
+# ============================================================
+
+whiptail_checklist() {
+    local output
+
+    if ! output=$("$@" 3>&1 1>&2 2>&3); then
+        return 1
+    fi
+
+    printf '%s' "$output"
+}
+
+parse_selection() {
+    local raw="$1"
+
+    # whiptail returns quoted checklist tags.
+    raw="${raw//\"/}"
+
+    options=()
+
+    [[ -n "${raw//[[:space:]]/}" ]] || return 1
+
+    read -r -a options <<< "$raw"
+
+    (( ${#options[@]} > 0 ))
+}
+
+has_option() {
+    local needle="$1"
+    local option
+
+    for option in "${options[@]}"; do
+        [[ "$option" == "$needle" ]] && return 0
+    done
+
+    return 1
+}
+
+show_message() {
+    whiptail --title "$1" --msgbox "$2" "${3:-10}" "${4:-60}"
+}
+
+# ============================================================
+# AUR helper resolution
+# ============================================================
+
+resolve_aur_helper() {
+    if command -v paru >/dev/null 2>&1; then
+        aur_helper="paru"
+        log_message "${OK} Existing AUR helper detected: paru"
+        return 0
+    fi
+
+    if command -v yay >/dev/null 2>&1; then
+        aur_helper="yay"
+        log_message "${OK} Existing AUR helper detected: yay"
+        return 0
+    fi
+
+    log_message "${NOTE} No supported AUR helper detected."
+
+    local selection
+
+    if ! selection=$(
+        whiptail --title "AUR Helper Required" \
+            --menu "Select exactly one AUR helper." \
+            12 65 2 \
+            yay "Install yay" \
+            paru "Install paru" \
+            3>&1 1>&2 2>&3
+    ); then
+        log_message "${INFO} AUR helper selection cancelled."
+        exit 0
+    fi
+
+    case "$selection" in
+        yay|paru)
+            aur_helper="$selection"
+            ;;
+        *)
+            log_message "${ERROR} Invalid AUR helper selection."
+            return 1
+            ;;
+    esac
+
+    log_message "${INFO} Selected AUR helper: $aur_helper"
+}
+
+# ============================================================
+# Installation script validation
+# ============================================================
+
+require_script() {
+    local script="$1"
+    local path="${SCRIPT_DIRECTORY}/${script}"
+
+    if [[ ! -f "$path" ]]; then
+        log_message "${ERROR} Required installation script missing: $path"
+        return 1
+    fi
+}
+
+validate_script_files() {
+    local -a required_scripts=(
+        00-base.sh
+        pacman.sh
+        01-hypr-pkgs.sh
+        pipewire.sh
+        fonts.sh
+        hyprland.sh
+        02-Final-Check.sh
+    )
+
+    local script
+    local option
+
+    case "$aur_helper" in
+        yay)
+            required_scripts+=(yay.sh)
+            ;;
+        paru)
+            required_scripts+=(paru.sh)
+            ;;
+        *)
+            log_message "${ERROR} No valid AUR helper selected."
+            return 1
+            ;;
+    esac
+
+    for option in "${options[@]}"; do
+        case "$option" in
+            sddm)
+                required_scripts+=(sddm.sh)
+                ;;
+            nvidia)
+                required_scripts+=(nvidia.sh)
+                ;;
+            nouveau)
+                required_scripts+=(nvidia_nouveau.sh)
+                ;;
+            gtk_themes)
+                required_scripts+=(gtk_themes.sh)
+                ;;
+            input_group)
+                required_scripts+=(InputGroup.sh)
+                ;;
+            quickshell)
+                required_scripts+=(quickshell.sh)
+                ;;
+            xdph)
+                required_scripts+=(xdph.sh)
+                ;;
+            bluetooth)
+                required_scripts+=(bluetooth.sh)
+                ;;
+            thunar)
+                required_scripts+=(thunar.sh thunar_default.sh)
+                ;;
+            sddm_theme)
+                required_scripts+=(sddm_theme.sh)
+                ;;
+            zsh)
+                required_scripts+=(zsh.sh)
+                ;;
+            pokemon)
+                required_scripts+=(zsh_pokemon.sh)
+                ;;
+            rog)
+                required_scripts+=(rog.sh)
+                ;;
+            dots)
+                required_scripts+=(dotfiles-main.sh)
+                ;;
+            *)
+                log_message "${ERROR} Unsupported installation option: $option"
+                return 1
+                ;;
+        esac
+    done
+
+    for script in "${required_scripts[@]}"; do
+        require_script "$script" || return 1
+    done
+
+    log_message "${OK} All required installation scripts are available."
+}
+
+# ============================================================
+# Sub-script execution
+# ============================================================
+
+execute_script() {
+    local script="$1"
+    local script_path="${SCRIPT_DIRECTORY}/${script}"
+
+    if [[ ! -f "$script_path" ]]; then
+        log_message "${ERROR} Script not found: $script_path"
+        return 1
+    fi
+
+    log_message "${INFO} Executing: $script"
+
+    # Run using Bash without changing repository permissions.
+    if bash "$script_path" 2>&1 | tee -a "$LOG"; then
+        log_message "${OK} Completed: $script"
+    else
+        local rc=$?
+
+        log_message "${ERROR} Execution failed: $script (exit ${rc})"
+
+        return "$rc"
+    fi
+}
+
+# ============================================================
+# Selection validation
+# ============================================================
+
+validate_option_dependencies() {
+    if has_option sddm_theme && ! has_option sddm; then
+        show_message "Invalid Selection" \
+            "The SDDM theme requires the SDDM installation option." \
+            10 65
+        return 1
+    fi
+
+    if has_option nouveau && ! has_option nvidia; then
+        show_message "Invalid Selection" \
+            "The nouveau blacklist option requires NVIDIA configuration." \
+            10 65
+        return 1
+    fi
+
+    if has_option pokemon && ! has_option zsh; then
+        show_message "Invalid Selection" \
+            "Pokemon color scripts require the Zsh installation option." \
+            10 65
+        return 1
+    fi
+
+    return 0
+}
+
+# ============================================================
+# Installation options
+# ============================================================
+
+build_checklist() {
+    checklist_args=(
+        whiptail
+        --title "Select Installation Options"
+        --checklist
+        "Choose the components you want to install or configure."
+        28 90 20
+    )
+
+    if [[ "$nvidia_detected" == true ]]; then
+        checklist_args+=(
+            nvidia "Configure NVIDIA GPU?" "$nvidia"
+            nouveau "Blacklist nouveau?" "$nouveau"
+        )
+    fi
+
+    if [[ "$input_group_detected" == true ]]; then
+        checklist_args+=(
+            input_group "Add user to input group?" "$input_group"
+        )
+    fi
+
+    if [[ "$sddm_available" == true ]]; then
+        checklist_args+=(
+            sddm "Install and configure SDDM?" "$sddm"
+            sddm_theme "Install additional SDDM theme?" "$sddm_theme"
+        )
+    fi
+
+    checklist_args+=(
+        gtk_themes "Install GTK themes?" "$gtk_themes"
+        bluetooth "Configure Bluetooth?" "$bluetooth"
+        thunar "Install Thunar file manager?" "$thunar"
+        quickshell "Install Quickshell?" "$quickshell"
+        xdph "Install Hyprland desktop portal?" "$xdph"
+        zsh "Install Zsh and Oh My Zsh?" "$zsh"
+        pokemon "Install Pokemon color scripts?" "$pokemon"
+        rog "Install ASUS ROG packages?" "$rog"
+        dots "Install HETFS Hyprland dotfiles?" "$dots"
+    )
+}
+
+select_options() {
+    local selected_raw
+    local option
+    local confirmation
+
+    build_checklist
+
+    while true; do
+        if ! selected_raw=$(whiptail_checklist "${checklist_args[@]}"); then
+            log_message "${INFO} Installation option selection cancelled."
+            exit 0
+        fi
+
+        if ! parse_selection "$selected_raw"; then
+            show_message "Warning" \
+                "Select at least one installation option." \
+                10 60
+            continue
+        fi
+
+        if ! validate_option_dependencies; then
+            continue
+        fi
+
+        if ! has_option dots; then
+            if ! whiptail --title "HETFS Hyprland Dotfiles" \
+                --yesno \
+                "You have not selected the HETFS Hyprland dotfiles.\n\nContinue without them?" \
+                12 75; then
+
+                continue
+            fi
+
+            log_message "${WARN} Continuing without HETFS dotfiles."
+        fi
+
+        confirmation="You have selected:\n\n"
+
+        for option in "${options[@]}"; do
+            confirmation+=" - ${option}\n"
+        done
+
+        confirmation+="\nContinue with these choices?"
+
+        if whiptail --title "Confirm Installation" \
+            --yesno "$confirmation" 25 75; then
+
+            log_message "${OK} Installation choices confirmed."
+            break
+        fi
+
+        log_message "${INFO} Returning to installation options."
+    done
+}
+
+# ============================================================
+# Optional feature execution
+# ============================================================
+
+install_selected_options() {
+    local option
+
+    for option in "${options[@]}"; do
+        case "$option" in
+            sddm)
+                if check_display_managers_running; then
+                    local active_list
+                    active_list="$(printf '%s\n' "${active_services[@]}")"
+
+                    show_message "Display Manager Conflict" \
+                        "Another display manager is active:\n\n${active_list}\n\nSkipping SDDM." \
+                        14 75
+
+                    log_message "${WARN} SDDM installation skipped."
+                else
+                    log_message "${INFO} Installing SDDM..."
+                    execute_script sddm.sh
+                fi
+                ;;
+
+            nvidia)
+                log_message "${INFO} Configuring NVIDIA..."
+                execute_script nvidia.sh
+                ;;
+
+            nouveau)
+                log_message "${INFO} Configuring nouveau blacklist..."
+                execute_script nvidia_nouveau.sh
+                ;;
+
+            gtk_themes)
+                log_message "${INFO} Installing GTK themes..."
+                execute_script gtk_themes.sh
+                ;;
+
+            input_group)
+                log_message "${INFO} Configuring input group..."
+                execute_script InputGroup.sh
+                ;;
+
+            quickshell)
+                log_message "${INFO} Installing Quickshell..."
+                execute_script quickshell.sh
+                ;;
+
+            xdph)
+                log_message "${INFO} Installing XDG desktop portal..."
+                execute_script xdph.sh
+                ;;
+
+            bluetooth)
+                log_message "${INFO} Configuring Bluetooth..."
+                execute_script bluetooth.sh
+                ;;
+
+            thunar)
+                log_message "${INFO} Installing Thunar..."
+                execute_script thunar.sh
+                execute_script thunar_default.sh
+                ;;
+
+            sddm_theme)
+                log_message "${INFO} Installing SDDM theme..."
+                execute_script sddm_theme.sh
+                ;;
+
+            zsh)
+                log_message "${INFO} Installing Zsh..."
+                execute_script zsh.sh
+                ;;
+
+            pokemon)
+                log_message "${INFO} Installing Pokemon color scripts..."
+                execute_script zsh_pokemon.sh
+                ;;
+
+            rog)
+                log_message "${INFO} Installing ASUS ROG packages..."
+                execute_script rog.sh
+                ;;
+
+            dots)
+                log_message "${INFO} Installing HETFS dotfiles..."
+                execute_script dotfiles-main.sh
+                ;;
+
+            *)
+                log_message "${ERROR} Unexpected installation option: $option"
+                return 1
+                ;;
+        esac
+    done
+}
+
+# ============================================================
+# Fastfetch assets
+# ============================================================
+
+install_fastfetch_assets() {
+    local source="${ASSETS_DIR}/fastfetch"
+    local destination="${HOME}/.config/fastfetch"
+
+    [[ -d "$source" ]] || return 0
+    [[ -f "${destination}/arch.png" ]] && return 0
+
+    log_message "${INFO} Installing missing Fastfetch assets..."
+
+    mkdir -p -- "$destination"
+
+    # -n prevents overwriting existing user files.
+    cp -an -- "${source}/." "$destination/"
+
+    log_message "${OK} Fastfetch assets processed."
+}
+
+# ============================================================
+# Usage
+# ============================================================
+
+usage() {
+    cat <<'EOF'
+HETFS Arch-Hyprland Installer
+
+Usage:
+  ./install.sh [OPTIONS]
+
+Options:
+  --preset FILE   Load option defaults from a repository preset.
+  --help, -h      Display this help message.
+
+Examples:
+  ./install.sh
+  ./install.sh --preset presets/default.conf
+
+Presets:
+  Presets support only KEY=ON and KEY=OFF assignments.
+  Preset files must reside inside the repository.
+
+All installation choices remain interactive.
+EOF
+}
+
+# ============================================================
+# Main
+# ============================================================
+
+main() {
+    check_bash_version
+
+    # --------------------------------------------------------
+    # Argument parsing
+    # --------------------------------------------------------
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --preset)
+                if (( $# < 2 )) || [[ -z "$2" ]]; then
+                    printf '[ERROR] --preset requires a file argument.\n' >&2
+                    exit 2
+                fi
+
+                PRESET_FILE="$2"
+                shift 2
+                ;;
+
+            --help|-h)
+                usage
+                exit 0
+                ;;
+
+            *)
+                printf '[ERROR] Unknown argument: %s\n\n' "$1" >&2
+                usage
+                exit 2
+                ;;
+        esac
+    done
+
+    # --------------------------------------------------------
+    # Preflight
+    # --------------------------------------------------------
+
+    check_root
+    check_arch
+
+    initialize_colors
+    initialize_logging
+
+    log_message "${INFO} Starting HETFS Arch-Hyprland installer."
+
+    check_sudo
+    check_pulseaudio
+
+    install_base_devel
+    install_whiptail
+
+    clear_screen
+
+    # --------------------------------------------------------
+    # Welcome
+    # --------------------------------------------------------
+
+    blank 2
+
+    printf '%s\n' \
+        "${MAGENTA}=======================================================${RESET}" \
+        "${MAGENTA}             ARCH - HYPRLAND INSTALL SCRIPT${RESET}" \
+        "${MAGENTA}=======================================================${RESET}"
+
+    blank
+
+    whiptail --title "ARCH - HYPRLAND INSTALL SCRIPT" \
+        --msgbox \
+        "Welcome to HETFS Arch-Hyprland!\n\nRun a full system update and reboot before installation.\n\nOn virtual machines, enable 3D acceleration where available." \
+        14 75
+
+    if ! whiptail --title "Proceed with Installation?" \
+        --yesno "Would you like to proceed?" 8 55; then
+
+        log_message "${INFO} User cancelled installation."
+        exit 0
+    fi
+
+    log_message "${OK} ${MAGENTA}HETFS${RESET} continuing with installation."
+
+    # --------------------------------------------------------
+    # Required system utilities
+    # --------------------------------------------------------
+
+    install_pciutils
+
+    # --------------------------------------------------------
+    # Load preset
+    # --------------------------------------------------------
+
+    if [[ -n "$PRESET_FILE" ]]; then
+        load_preset "$PRESET_FILE"
+    fi
+
+    # --------------------------------------------------------
+    # Resolve AUR helper
+    # --------------------------------------------------------
+
+    resolve_aur_helper
+
+    # --------------------------------------------------------
+    # Detect display managers
+    # --------------------------------------------------------
+
+    local sddm_available=true
+
+    if check_display_managers_running; then
+        sddm_available=false
+
+        local active_list
+        active_list="$(printf '%s\n' "${active_services[@]}")"
+
+        show_message "Active Display Manager Detected" \
+            "The following display managers are active:\n\n${active_list}\n\nStop and disable them before installing SDDM." \
+            20 80
+    fi
+
+    # --------------------------------------------------------
+    # Hardware detection
+    # --------------------------------------------------------
+
+    local nvidia_detected=false
+    local input_group_detected=false
+
+    if detect_nvidia; then
+        nvidia_detected=true
+
+        show_message "NVIDIA GPU Detected" \
+            "An NVIDIA GPU was detected.\n\nYou can select NVIDIA configuration from the installation options." \
+            12 65
+    fi
+
+    if ! detect_input_group; then
+        input_group_detected=true
+
+        show_message "Input Group" \
+            "Your user is not currently in the input group.\n\nYou can select the input group configuration option." \
+            12 65
+    fi
+
+    # --------------------------------------------------------
+    # Select installation options
+    # --------------------------------------------------------
+
+    select_options
+
+    # --------------------------------------------------------
+    # Validate required scripts before installing
+    # --------------------------------------------------------
+
+    validate_script_files
+
+    # --------------------------------------------------------
+    # Core installation
+    # --------------------------------------------------------
+
+    blank
+
+    log_message "${INFO} Starting core installation..."
+
+    execute_script 00-base.sh
+    execute_script pacman.sh
+
+    if [[ "$aur_helper" == "paru" ]]; then
+        execute_script paru.sh
+    else
+        execute_script yay.sh
+    fi
+
+    execute_script 01-hypr-pkgs.sh
+    execute_script pipewire.sh
+    execute_script fonts.sh
+    execute_script hyprland.sh
+
+    # --------------------------------------------------------
+    # Optional installation
+    # --------------------------------------------------------
+
+    install_selected_options
+
+    # --------------------------------------------------------
+    # Assets
+    # --------------------------------------------------------
+
+    install_fastfetch_assets
+
+    # --------------------------------------------------------
+    # Final verification
+    # --------------------------------------------------------
+
+    clear_screen
+
+    execute_script 02-Final-Check.sh
+
+    blank
+
+    # --------------------------------------------------------
+    # Final status
+    # --------------------------------------------------------
+
+    if pacman -Qq hyprland >/dev/null 2>&1 ||
+       pacman -Qq hyprland-git >/dev/null 2>&1; then
+
+        log_message "${OK} Hyprland installation detected."
+
+        printf '\n%s Hyprland is installed.\n' "$OK"
+
+        printf '\n%s Rebooting is recommended before using your new environment.\n' "$NOTE"
+
+        blank
+
+        local answer
+
+        while true; do
+            printf '%s Would you like to reboot now? (y/n): ' "$CAT"
+
+            if ! read -r answer; then
+                log_message "${WARN} Input ended. Reboot skipped."
+                break
+            fi
+
+            answer="${answer,,}"
+
+            case "$answer" in
+                y|yes)
+                    log_message "${INFO} Reboot requested."
+
+                    systemctl reboot
+                    break
+                    ;;
+
+                n|no)
+                    log_message "${INFO} Reboot skipped."
+
+                    if detect_nvidia; then
+                        log_message "${WARN} NVIDIA configuration may require a reboot."
+                    fi
+
+                    break
+                    ;;
+
+                *)
+                    printf '%s Please enter y or n.\n' "$WARN"
+                    ;;
+            esac
+        done
+
+        blank
+
+        printf '%sThank you for using %sHETFS Arch-Hyprland%s.\n' \
+            "$SKY_BLUE" "$MAGENTA" "$RESET"
+
+    else
+        log_message "${ERROR} Hyprland installation could not be verified."
+
+        log_message "${NOTE} Review the installation log: ${LOG}"
+
+        exit 1
+    fi
+
+    blank 2
+
+    log_message "${OK} Installer completed."
+}
+
+# ============================================================
+# Entrypoint
+# ============================================================
+
 main "$@"
