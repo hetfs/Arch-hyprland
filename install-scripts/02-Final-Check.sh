@@ -1,90 +1,356 @@
-#!/bin/bash
-# Final checking if packages are installed
-# NOTE: These package check are only the essentials
+#!/usr/bin/env bash
+#
+# HETFS Arch-Hyprland Installer
+# Final installation verification
+#
+# Repository:
+# https://github.com/hetfs/Arch-hyprland
+#
+# Minimum Bash: 4.4
+#
+# Responsibilities:
+#   - Verify essential Arch packages.
+#   - Verify required local executables.
+#   - Report all missing dependencies.
+#   - Return a nonzero status when verification fails.
+#
+# Ownership:
+#   - Parent installer owns logging and output capture.
+#   - This module does not create log files.
+#   - This module does not install or remove packages.
+#   - This module does not perform system upgrades.
+#
 
-packages=(
-  cliphist
-  kvantum
-  rofi-wayland
-  imagemagick
-  swaync
-  swww
-  wallust
-  waybar
-  wl-clipboard
-  wlogout
-  kitty
-  hypridle
-  hyprlock
-  hyprland
+set -Eeuo pipefail
+IFS=$' \t\n'
+umask 077
+
+# ============================================================
+# Essential packages
+# ============================================================
+
+readonly -a packages=(
+    bottom
+    cliphist
+    imagemagick
+    kvantum
+    neovim
+    rofi-wayland
+    swaync
+    swww
+    wallust
+    waybar
+    wezterm
+    wl-clipboard
+    wlogout
+    hypridle
+    hyprlock
+    hyprland
 )
 
-# Local packages that should be in /usr/local/bin/
-local_pkgs_installed=(
+# Local executables expected in /usr/local/bin.
+#
+# Add executable names only, not paths.
+#
+# Example:
+#   local_executables=(
+#       my-custom-command
+#       another-tool
+#   )
 
-)
+readonly -a local_executables=()
 
-## WARNING: DO NOT EDIT BEYOND THIS LINE IF YOU DON'T KNOW WHAT YOU ARE DOING! ##
-# Determine the directory where the script is located
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly LOCAL_BIN_DIR="/usr/local/bin"
 
-# Change the working directory to the parent directory of the script
-PARENT_DIR="$SCRIPT_DIR/.."
-cd "$PARENT_DIR" || {
-  echo "${ERROR} Failed to change directory to $PARENT_DIR"
-  exit 1
+# ============================================================
+# Script paths
+# ============================================================
+
+SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd -P
+)"
+
+GLOBAL_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
+
+# ============================================================
+# Preflight validation
+# ============================================================
+
+check_bash_version() {
+    if (( BASH_VERSINFO[0] < 4 )) ||
+        {
+            (( BASH_VERSINFO[0] == 4 )) &&
+                (( BASH_VERSINFO[1] < 4 ))
+        }; then
+        printf '%s\n' \
+            "[ERROR] Bash 4.4 or newer is required." >&2
+        return 1
+    fi
 }
 
-# Source the global functions script
-source "$(dirname "$(readlink -f "$0")")/Global_functions.sh"
-
-# Set the name of the log file to include the current date and time
-LOG="Install-Logs/00_CHECK-$(date +%d-%H%M%S)_installed.log"
-
-printf "\n%s - Final Check if all ${SKY_BLUE}Essential packages${RESET} were installed \n" "${NOTE}"
-# Initialize an empty array to hold missing packages
-missing=()
-local_missing=()
-
-# Function to check if a packages are installed using pacman
-is_installed_pacman() {
-  pacman -Qi "$1" &>/dev/null
+check_arch_linux() {
+    if [[ ! -f /etc/arch-release ]]; then
+        printf '%s\n' \
+            "[ERROR] This verification module requires Arch Linux." >&2
+        return 1
+    fi
 }
 
-# Loop through each package
-for pkg in "${packages[@]}"; do
-  # Check if the packages are installed
-  if ! is_installed_pacman "$pkg"; then
-    missing+=("$pkg")
-  fi
-done
+load_global_functions() {
+    if [[ -L "$GLOBAL_FUNCTIONS" ||
+        ! -f "$GLOBAL_FUNCTIONS" ||
+        ! -r "$GLOBAL_FUNCTIONS" ]]; then
+        printf '%s\n' \
+            "[ERROR] Global_functions.sh is missing, unreadable, or a symbolic link." >&2
+        return 1
+    fi
 
-# Check for local packages
-for pkg1 in "${local_pkgs_installed[@]}"; do
-  if ! [ -f "/usr/local/bin/$pkg1" ]; then
-    local_missing+=("$pkg1")
-  fi
-done
+    # shellcheck source=Global_functions.sh
+    source "$GLOBAL_FUNCTIONS"
+}
 
-# Log missing packages
-if [ ${#missing[@]} -eq 0 ] && [ ${#local_missing[@]} -eq 0 ]; then
-  echo "${OK} GREAT! All ${YELLOW}essential packages${RESET} have been successfully installed." | tee -a "$LOG"
-else
-  if [ ${#missing[@]} -ne 0 ]; then
-    echo "${WARN} The following packages are not installed and will be logged:"
-    for pkg in "${missing[@]}"; do
-      echo "${WARNING}$pkg${RESET}"
-      echo "$pkg" >>"$LOG"
+check_requirements() {
+    require_not_root || return 1
+    require_command pacman || return 1
+}
+
+# ============================================================
+# Definition validation
+# ============================================================
+
+validate_package_list() {
+    local package
+    local previous
+    local index
+    local -a seen_packages=()
+
+    for package in "${packages[@]}"; do
+        if ! validate_package_name "$package"; then
+            printf '%s\n' \
+                "[ERROR] Invalid package definition: ${package}" >&2
+            return 1
+        fi
+
+        for previous in "${seen_packages[@]}"; do
+            if [[ "$package" == "$previous" ]]; then
+                printf '%s\n' \
+                    "[ERROR] Duplicate package definition: ${package}" >&2
+                return 1
+            fi
+        done
+
+        seen_packages+=("$package")
     done
-  fi
 
-  if [ ${#local_missing[@]} -ne 0 ]; then
-    echo "${WARN} The following local packages are missing from /usr/local/bin/ and will be logged:"
-    for pkg1 in "${local_missing[@]}"; do
-      echo "${WARNING}$pkg1${REST} is not installed. Can't find it in /usr/local/bin/"
-      echo "$pkg1" >>"$LOG"
+    return 0
+}
+
+validate_local_executable_list() {
+    local executable
+    local previous
+    local -a seen_executables=()
+
+    for executable in "${local_executables[@]}"; do
+        if [[ ! "$executable" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            printf '%s\n' \
+                "[ERROR] Invalid local executable name: ${executable}" >&2
+            return 1
+        fi
+
+        for previous in "${seen_executables[@]}"; do
+            if [[ "$executable" == "$previous" ]]; then
+                printf '%s\n' \
+                    "[ERROR] Duplicate local executable definition: ${executable}" >&2
+                return 1
+            fi
+        done
+
+        seen_executables+=("$executable")
     done
-  fi
 
-  echo "${NOTE} Missing packages logged at $(date)" >>"$LOG"
-fi
+    return 0
+}
+
+# ============================================================
+# Package verification
+# ============================================================
+
+verify_packages() {
+    local package
+    local installed_count=0
+    local missing_count=0
+
+    missing_packages=()
+
+    printf '\n%s\n' \
+        "${NOTE} Checking essential Arch packages..."
+
+    for package in "${packages[@]}"; do
+        if is_package_installed "$package"; then
+            printf '%s Package installed: %s\n' \
+                "$OK" "$package"
+
+            (( installed_count += 1 ))
+        else
+            printf '%s Package missing: %s\n' \
+                "$WARN" "$package"
+
+            missing_packages+=("$package")
+            (( missing_count += 1 ))
+        fi
+    done
+
+    printf '\n%s\n' \
+        "Package verification: ${installed_count}/${#packages[@]} installed."
+
+    if (( missing_count > 0 )); then
+        printf '%s\n' \
+            "${WARN} Missing packages: ${missing_count}"
+    fi
+}
+
+# ============================================================
+# Local executable verification
+# ============================================================
+
+verify_local_executables() {
+    local executable
+    local executable_path
+    local verified_count=0
+    local missing_count=0
+
+    missing_executables=()
+
+    if (( ${#local_executables[@]} == 0 )); then
+        printf '\n%s\n' \
+            "${INFO} No additional local executables configured."
+
+        return 0
+    fi
+
+    printf '\n%s\n' \
+        "${NOTE} Checking local executables in ${LOCAL_BIN_DIR}..."
+
+    for executable in "${local_executables[@]}"; do
+        executable_path="${LOCAL_BIN_DIR}/${executable}"
+
+        if [[ -x "$executable_path" && ! -d "$executable_path" ]]; then
+            printf '%s Local executable verified: %s\n' \
+                "$OK" "$executable"
+
+            (( verified_count += 1 ))
+        else
+            printf '%s Local executable missing or not executable: %s\n' \
+                "$WARN" "$executable"
+
+            missing_executables+=("$executable")
+            (( missing_count += 1 ))
+        fi
+    done
+
+    printf '\n%s\n' \
+        "Local executable verification: ${verified_count}/${#local_executables[@]} verified."
+
+    if (( missing_count > 0 )); then
+        printf '%s\n' \
+            "${WARN} Missing local executables: ${missing_count}"
+    fi
+}
+
+# ============================================================
+# Final report
+# ============================================================
+
+report_results() {
+    local package
+    local executable
+    local total_missing
+
+    total_missing=$(
+        (
+            ${#missing_packages[@]} +
+                ${#missing_executables[@]}
+        )
+    )
+
+    printf '\n%s\n' \
+        "============================================================"
+    printf '%s\n' \
+        "HETFS Arch-Hyprland: Final Verification"
+    printf '%s\n' \
+        "============================================================"
+
+    printf 'Essential packages: %s\n' \
+        "${#packages[@]}"
+
+    printf 'Missing packages: %s\n' \
+        "${#missing_packages[@]}"
+
+    printf 'Required local executables: %s\n' \
+        "${#local_executables[@]}"
+
+    printf 'Missing local executables: %s\n' \
+        "${#missing_executables[@]}"
+
+    printf 'Total missing dependencies: %s\n' \
+        "$total_missing"
+
+    if (( total_missing == 0 )); then
+        printf '\n%s\n' \
+            "${OK} All essential installation checks passed."
+
+        return 0
+    fi
+
+    printf '\n%s\n' \
+        "${ERROR} Final verification failed."
+
+    if (( ${#missing_packages[@]} > 0 )); then
+        printf '\n%s\n' \
+            "Missing Arch packages:"
+
+        for package in "${missing_packages[@]}"; do
+            printf '  - %s\n' "$package"
+        done
+    fi
+
+    if (( ${#missing_executables[@]} > 0 )); then
+        printf '\n%s\n' \
+            "Missing local executables:"
+
+        for executable in "${missing_executables[@]}"; do
+            printf '  - %s\n' "$executable"
+        done
+    fi
+
+    printf '\n%s\n' \
+        "${NOTE} Review the installer output and resolve the missing dependencies."
+
+    return 1
+}
+
+# ============================================================
+# Main
+# ============================================================
+
+main() {
+    check_bash_version
+    check_arch_linux
+    load_global_functions
+    check_requirements
+
+    validate_package_list
+    validate_local_executable_list
+
+    verify_packages
+    verify_local_executables
+
+    report_results
+}
+
+# ============================================================
+# Entrypoint
+# ============================================================
+
+main "$@"
