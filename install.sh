@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 #
 # HETFS Arch-Hyprland Installer
