@@ -12,16 +12,13 @@
 #   ./install.sh --preset presets/gaming.conf
 #   ./install.sh --help
 #
-# Preset format:
-#   gtk_themes=ON
-#   bluetooth=OFF
-#   dots=ON
-#
-# Presets contain configuration data only. They are never sourced.
+# Presets are configuration data. They are never sourced.
 #
 # System update policy:
-#   This installer does not perform full system upgrades.
-#   Users retain control over system-wide package maintenance.
+#   - Never run pacman -Syu automatically.
+#   - Never run standalone pacman -Sy.
+#   - Never request full upgrades through an AUR helper.
+#   - Users retain control over system-wide maintenance.
 #
 
 set -Eeuo pipefail
@@ -45,8 +42,7 @@ readonly PRESET_DIR="${SCRIPT_DIR}/presets"
 readonly LOG_DIR="${SCRIPT_DIR}/Install-Logs"
 readonly ASSETS_DIR="${SCRIPT_DIR}/assets"
 
-readonly LOG="${LOG_DIR}/01-Hyprland-Install-Scripts-$(date +%Y%m%d-%H%M%S).log"
-
+LOG=""
 PRESET_FILE=""
 
 # ============================================================
@@ -104,23 +100,23 @@ RESET=""
 
 initialize_colors() {
     [[ -t 1 ]] || return 0
-    [[ -n "${TERM:-}" ]] || return 0
+    [[ -n "${TERM:-}" && "$TERM" != "dumb" ]] || return 0
     command -v tput >/dev/null 2>&1 || return 0
 
     local colors
-
-    colors="$(tput colors 2>/dev/null)" || return 0
-    (( colors >= 8 )) || return 0
-
     local green red yellow blue cyan magenta reset
 
-    green="$(tput setaf 2)" || return 0
-    red="$(tput setaf 1)" || return 0
-    yellow="$(tput setaf 3)" || return 0
-    blue="$(tput setaf 4)" || return 0
-    cyan="$(tput setaf 6)" || return 0
-    magenta="$(tput setaf 5)" || return 0
-    reset="$(tput sgr0)" || return 0
+    colors="$(tput colors 2>/dev/null)" || return 0
+    [[ "$colors" =~ ^[0-9]+$ ]] || return 0
+    (( colors >= 8 )) || return 0
+
+    green="$(tput setaf 2 2>/dev/null)" || return 0
+    red="$(tput setaf 1 2>/dev/null)" || return 0
+    yellow="$(tput setaf 3 2>/dev/null)" || return 0
+    blue="$(tput setaf 4 2>/dev/null)" || return 0
+    cyan="$(tput setaf 6 2>/dev/null)" || return 0
+    magenta="$(tput setaf 5 2>/dev/null)" || return 0
+    reset="$(tput sgr0 2>/dev/null)" || return 0
 
     OK="${green}[OK]${reset}"
     ERROR="${red}[ERROR]${reset}"
@@ -146,13 +142,14 @@ strip_ansi() {
 }
 
 log_message() {
-    local message="$1"
-    local timestamp plain
+    local message="${1:-}"
+    local timestamp
+    local plain
 
     timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
     plain="$(printf '%s' "$message" | strip_ansi)"
 
-    if [[ -f "$LOG" && ! -L "$LOG" ]]; then
+    if [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
         printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
     fi
 
@@ -160,48 +157,56 @@ log_message() {
 }
 
 initialize_logging() {
+    local lock_file="${LOG_DIR}/.installer.lock"
+
     if [[ -L "$LOG_DIR" ]]; then
-        printf '[ERROR] Log directory must not be a symbolic link: %s\n' \
-            "$LOG_DIR" >&2
+        printf '[ERROR] Log directory must not be a symbolic link.\n' >&2
         return 1
     fi
 
     mkdir -p -- "$LOG_DIR"
 
     if [[ ! -d "$LOG_DIR" || -L "$LOG_DIR" ]]; then
-        printf '[ERROR] Invalid log directory: %s\n' "$LOG_DIR" >&2
+        printf '[ERROR] Invalid log directory.\n' >&2
         return 1
     fi
 
-    if [[ -L "$LOG" ]]; then
-        printf '[ERROR] Log file must not be a symbolic link: %s\n' \
-            "$LOG" >&2
-        return 1
-    fi
-
-    if [[ -e "$LOG" && ! -f "$LOG" ]]; then
-        printf '[ERROR] Log path is not a regular file: %s\n' \
-            "$LOG" >&2
-        return 1
-    fi
-
-    touch -- "$LOG"
-    chmod 600 -- "$LOG"
-
-    # Prevent multiple installer instances from running concurrently.
-    if [[ -L "${LOG_DIR}/.installer.lock" ]]; then
+    if [[ -L "$lock_file" ]]; then
         printf '[ERROR] Installer lock must not be a symbolic link.\n' >&2
         return 1
     fi
 
-    exec 9>"${LOG_DIR}/.installer.lock"
+    if [[ -e "$lock_file" && ! -f "$lock_file" ]]; then
+        printf '[ERROR] Installer lock is not a regular file.\n' >&2
+        return 1
+    fi
+
+    # Acquire the lock before creating the session log.
+    exec 9>>"$lock_file"
 
     if ! flock -n 9; then
         printf '[ERROR] Another HETFS installer instance is running.\n' >&2
         return 1
     fi
 
-    # Best-effort rotation. Never interrupt an installation.
+    chmod 600 "$lock_file"
+
+    LOG="${LOG_DIR}/01-Hyprland-Install-Scripts-$(date +%Y%m%d-%H%M%S)-${BASHPID}.log"
+
+    if [[ -L "$LOG" ]]; then
+        printf '[ERROR] Session log must not be a symbolic link.\n' >&2
+        return 1
+    fi
+
+    if [[ -e "$LOG" && ! -f "$LOG" ]]; then
+        printf '[ERROR] Session log path is not a regular file.\n' >&2
+        return 1
+    fi
+
+    : > "$LOG"
+    chmod 600 "$LOG"
+
+    # Best-effort log rotation.
     find "$LOG_DIR" \
         -maxdepth 1 \
         -type f \
@@ -220,7 +225,7 @@ blank() {
 }
 
 clear_screen() {
-    if [[ -t 1 && -n "${TERM:-}" ]]; then
+    if [[ -t 1 && -n "${TERM:-}" && "$TERM" != "dumb" ]]; then
         clear 2>/dev/null || true
     fi
 }
@@ -241,7 +246,7 @@ handle_error() {
 
     printf '[FATAL] Command: %s\n' "$failed_command" >&2
 
-    if [[ -f "$LOG" && ! -L "$LOG" ]]; then
+    if [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
         log_message "${ERROR} Installation aborted at line ${line}. Exit code: ${rc}" || true
         log_message "${NOTE} Check the installation log: ${LOG}" || true
     fi
@@ -254,7 +259,7 @@ handle_exit() {
 
     trap - EXIT
 
-    if (( rc != 0 )) && [[ -f "$LOG" && ! -L "$LOG" ]]; then
+    if (( rc != 0 )) && [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
         log_message "${ERROR} Installer exited with status ${rc}." || true
     fi
 
@@ -265,7 +270,7 @@ trap handle_error ERR
 trap handle_exit EXIT
 
 # ============================================================
-# Bash version validation
+# Runtime validation
 # ============================================================
 
 check_bash_version() {
@@ -274,38 +279,32 @@ check_bash_version() {
           BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
 
         printf '[ERROR] Bash >= %s.%s is required. Found: %s\n' \
-            "$MIN_BASH_MAJOR" \
-            "$MIN_BASH_MINOR" \
-            "$BASH_VERSION" >&2
-
+            "$MIN_BASH_MAJOR" "$MIN_BASH_MINOR" "$BASH_VERSION" >&2
         exit 1
     fi
 }
 
-# ============================================================
-# System preflight
-# ============================================================
-
 check_root() {
     if (( EUID == 0 )); then
         printf '[ERROR] Do not execute this installer as root.\n' >&2
-        printf 'Run it using your normal user account.\n' >&2
+        printf 'Run it using your regular user account.\n' >&2
         exit 1
     fi
 }
 
 check_arch() {
-    if [[ ! -f /etc/arch-release ]] &&
-       ! grep -Eq '^ID="?arch"?$' /etc/os-release 2>/dev/null; then
-
-        printf '[ERROR] This installer supports Arch Linux only.\n' >&2
-        exit 1
+    if [[ ! -f /etc/arch-release ]]; then
+        if [[ ! -r /etc/os-release ]] ||
+           ! grep -Eq '^ID="?arch"?$' /etc/os-release; then
+            printf '[ERROR] This installer supports Arch Linux only.\n' >&2
+            exit 1
+        fi
     fi
 
-    if ! command -v pacman >/dev/null 2>&1; then
-        printf '[ERROR] pacman is required but was not found.\n' >&2
+    command -v pacman >/dev/null 2>&1 || {
+        printf '[ERROR] pacman is required.\n' >&2
         exit 1
-    fi
+    }
 }
 
 check_required_commands() {
@@ -337,11 +336,23 @@ check_required_commands() {
     done
 }
 
-check_sudo() {
-    if ! command -v sudo >/dev/null 2>&1; then
-        printf '[ERROR] sudo is required but not installed.\n' >&2
+check_interactive_terminal() {
+    if [[ ! -t 0 || ! -t 1 ]]; then
+        printf '[ERROR] This installer requires an interactive terminal.\n' >&2
         return 1
     fi
+
+    if [[ -z "${TERM:-}" || "$TERM" == "dumb" ]]; then
+        printf '[ERROR] A usable terminal type is required.\n' >&2
+        return 1
+    fi
+}
+
+check_sudo() {
+    command -v sudo >/dev/null 2>&1 || {
+        log_message "${ERROR} sudo is required."
+        return 1
+    }
 
     log_message "${NOTE} Validating sudo permissions..."
 
@@ -356,6 +367,27 @@ check_pulseaudio() {
         log_message "${ERROR} PulseAudio is installed."
         log_message "${NOTE} Resolve the PulseAudio/PipeWire conflict before continuing."
         return 1
+    fi
+}
+
+# ============================================================
+# Logged command execution
+# ============================================================
+
+run_logged() {
+    local rc
+
+    if (( $# == 0 )); then
+        log_message "${ERROR} run_logged requires a command."
+        return 2
+    fi
+
+    if "$@" 2>&1 | tee -a "$LOG"; then
+        return 0
+    else
+        rc=$?
+        log_message "${ERROR} Command failed with exit code ${rc}: $*"
+        return "$rc"
     fi
 }
 
@@ -378,8 +410,6 @@ check_system_updates() {
 
     log_message "${INFO} Checking for available Arch Linux updates..."
 
-    # checkupdates uses a temporary sync database.
-    # It does not refresh the live pacman database.
     if output="$(checkupdates 2>&1)"; then
         rc=0
     else
@@ -397,12 +427,10 @@ check_system_updates() {
                 log_message "${OK} No pending updates were reported."
             fi
             ;;
-
         2)
             system_update_status="current"
             log_message "${OK} No pending updates were reported."
             ;;
-
         *)
             system_update_status="unknown"
             log_message "${WARN} Unable to determine system update status."
@@ -430,23 +458,20 @@ confirm_system_update_status() {
 
             if ! whiptail --title "Continue Installation?" \
                 --yesno \
-                "Your system has pending updates.\n\nContinue without performing a full system upgrade?" \
+                "Continue without performing a full system upgrade?" \
                 12 75; then
-
-                log_message "${INFO} Installation cancelled because the user chose not to continue with pending updates."
+                log_message "${INFO} User cancelled because updates are pending."
                 exit 0
             fi
 
-            log_message "${WARN} User chose to continue with pending system updates."
+            log_message "${WARN} User chose to continue with pending updates."
             ;;
-
         current)
             whiptail --title "System Update Check" \
                 --msgbox \
                 "No pending system updates were reported by checkupdates.\n\nRemember to maintain your Arch Linux system regularly." \
                 11 70
             ;;
-
         *)
             whiptail --title "System Update Status Unknown" \
                 --msgbox \
@@ -457,54 +482,38 @@ confirm_system_update_status() {
                 --yesno \
                 "Continue even though the system update status could not be verified?" \
                 12 75; then
-
-                log_message "${INFO} Installation cancelled because system update status was unknown."
+                log_message "${INFO} User cancelled because update status was unknown."
                 exit 0
             fi
 
-            log_message "${WARN} User chose to continue without verified system update status."
+            log_message "${WARN} User chose to continue without verified update status."
             ;;
     esac
 }
 
 # ============================================================
-# Required system utilities
+# Required utilities
 # ============================================================
 
-install_whiptail() {
-    if command -v whiptail >/dev/null 2>&1; then
-        log_message "${OK} whiptail is already available."
+install_required_package() {
+    local package="$1"
+    local executable="$2"
+
+    if command -v "$executable" >/dev/null 2>&1; then
+        log_message "${OK} ${executable} is already available."
         return 0
     fi
 
-    log_message "${NOTE} Installing whiptail through libnewt..."
+    log_message "${NOTE} Installing ${package}..."
 
-    sudo pacman -S --needed --noconfirm libnewt
+    run_logged sudo pacman -S --needed --noconfirm "$package" || return 1
 
-    if ! command -v whiptail >/dev/null 2>&1; then
-        log_message "${ERROR} whiptail installation could not be verified."
+    if ! command -v "$executable" >/dev/null 2>&1; then
+        log_message "${ERROR} Could not verify ${executable} after installation."
         return 1
     fi
 
-    log_message "${OK} whiptail installed successfully."
-}
-
-install_pciutils() {
-    if command -v lspci >/dev/null 2>&1; then
-        log_message "${OK} lspci is already available."
-        return 0
-    fi
-
-    log_message "${NOTE} Installing pciutils..."
-
-    sudo pacman -S --needed --noconfirm pciutils
-
-    if ! command -v lspci >/dev/null 2>&1; then
-        log_message "${ERROR} pciutils installation could not be verified."
-        return 1
-    fi
-
-    log_message "${OK} pciutils installed successfully."
+    log_message "${OK} Installed and verified ${package}."
 }
 
 # ============================================================
@@ -512,7 +521,7 @@ install_pciutils() {
 # ============================================================
 
 is_valid_preset_key() {
-    case "$1" in
+    case "${1:-}" in
         gtk_themes|bluetooth|thunar|quickshell|sddm|sddm_theme|\
         xdph|zsh|pokemon|rog|dots|input_group|nvidia|nouveau)
             return 0
@@ -524,7 +533,7 @@ is_valid_preset_key() {
 }
 
 resolve_preset_path() {
-    local preset="$1"
+    local preset="${1:-}"
     local candidate
     local resolved_path
 
@@ -544,23 +553,23 @@ resolve_preset_path() {
             candidate="$preset"
             ;;
         *)
-            log_message "${ERROR} Preset path is not permitted: $preset"
+            log_message "${ERROR} Preset path is not permitted: ${preset}"
             return 1
             ;;
     esac
 
-    if [[ -L "$PRESET_DIR" ]]; then
-        log_message "${ERROR} Preset directory must not be a symbolic link."
+    if [[ -L "$PRESET_DIR" || ! -d "$PRESET_DIR" ]]; then
+        log_message "${ERROR} Invalid preset directory."
         return 1
     fi
 
-    if [[ -L "$candidate" ]]; then
-        log_message "${ERROR} Symbolic-link presets are not permitted."
+    if [[ -L "$candidate" || ! -f "$candidate" ]]; then
+        log_message "${ERROR} Preset must be a regular file: ${candidate}"
         return 1
     fi
 
-    if [[ ! -f "$candidate" ]]; then
-        log_message "${ERROR} Preset file not found: $candidate"
+    if [[ ! -r "$candidate" ]]; then
+        log_message "${ERROR} Preset is not readable: ${candidate}"
         return 1
     fi
 
@@ -583,8 +592,8 @@ resolve_preset_path() {
 }
 
 load_preset() {
-    local preset="$1"
-    local abs
+    local preset="${1:-}"
+    local absolute_path
     local line
     local key
     local value
@@ -592,14 +601,17 @@ load_preset() {
 
     local -A parsed_values=()
 
-    if ! abs="$(resolve_preset_path "$preset")"; then
+    if ! absolute_path="$(resolve_preset_path "$preset")"; then
         return 1
     fi
 
-    log_message "${INFO} Loading preset: $abs"
+    log_message "${INFO} Loading preset: ${absolute_path}"
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         (( line_number += 1 ))
+
+        # Accept Windows CRLF files.
+        line="${line%$'\r'}"
 
         [[ "$line" =~ ^[[:space:]]*$ ]] && continue
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
@@ -613,22 +625,26 @@ load_preset() {
         value="${BASH_REMATCH[2]}"
 
         if ! is_valid_preset_key "$key"; then
-            log_message "${ERROR} Unsupported preset option: $key"
+            log_message "${ERROR} Unsupported preset option: ${key}"
             return 1
         fi
 
         if [[ -v "parsed_values[$key]" ]]; then
-            log_message "${ERROR} Duplicate preset option '$key' at line ${line_number}."
+            log_message "${ERROR} Duplicate preset option '${key}' at line ${line_number}."
             return 1
         fi
 
         parsed_values["$key"]="$value"
+    done < "$absolute_path"
 
-    done < "$abs"
-
-    # Apply values only after the entire preset passes validation.
+    # Apply only after the entire file passes validation.
     for key in "${!parsed_values[@]}"; do
         printf -v "$key" '%s' "${parsed_values[$key]}"
+    done
+
+    preset_values=()
+    for key in "${!parsed_values[@]}"; do
+        preset_values["$key"]="${parsed_values[$key]}"
     done
 
     log_message "${OK} Preset loaded successfully."
@@ -650,17 +666,15 @@ check_display_managers_running() {
         ly.service
     )
 
-    active_services=()
-
     local service
+
+    active_services=()
 
     command -v systemctl >/dev/null 2>&1 || return 1
 
     for service in "${services[@]}"; do
         if systemctl is-active --quiet "$service" 2>/dev/null; then
-            if [[ ! " ${active_services[*]} " == *" ${service} "* ]]; then
-                active_services+=("$service")
-            fi
+            active_services+=("$service")
         fi
     done
 
@@ -692,7 +706,7 @@ detect_input_group() {
 apply_hardware_constraints() {
     if [[ "$nvidia_detected" != true ]]; then
         if [[ "$nvidia" == ON || "$nouveau" == ON ]]; then
-            log_message "${WARN} NVIDIA preset options disabled because no NVIDIA GPU was detected."
+            log_message "${WARN} NVIDIA options disabled because no NVIDIA GPU was detected."
         fi
 
         nvidia="OFF"
@@ -701,7 +715,7 @@ apply_hardware_constraints() {
 
     if [[ "$input_group_needed" != true ]]; then
         if [[ "$input_group" == ON ]]; then
-            log_message "${WARN} input_group preset option disabled because the user is already in the input group."
+            log_message "${WARN} input_group disabled because the user is already in that group."
         fi
 
         input_group="OFF"
@@ -709,7 +723,7 @@ apply_hardware_constraints() {
 
     if [[ "$sddm_available" != true ]]; then
         if [[ "$sddm" == ON || "$sddm_theme" == ON ]]; then
-            log_message "${WARN} SDDM preset options disabled because another display manager is active."
+            log_message "${WARN} SDDM options disabled because another display manager is active."
         fi
 
         sddm="OFF"
@@ -732,7 +746,7 @@ whiptail_checklist() {
 }
 
 parse_selection() {
-    local raw="$1"
+    local raw="${1:-}"
 
     raw="${raw//\"/}"
     options=()
@@ -745,7 +759,7 @@ parse_selection() {
 }
 
 has_option() {
-    local needle="$1"
+    local needle="${1:-}"
     local option
 
     for option in "${options[@]}"; do
@@ -756,7 +770,9 @@ has_option() {
 }
 
 show_message() {
-    whiptail --title "$1" --msgbox "$2" "${3:-10}" "${4:-60}"
+    whiptail --title "$1" \
+        --msgbox "$2" \
+        "${3:-10}" "${4:-60}"
 }
 
 # ============================================================
@@ -764,6 +780,8 @@ show_message() {
 # ============================================================
 
 resolve_aur_helper() {
+    local selection
+
     if command -v paru >/dev/null 2>&1; then
         aur_helper="paru"
         log_message "${OK} Existing AUR helper detected: paru"
@@ -777,8 +795,6 @@ resolve_aur_helper() {
     fi
 
     log_message "${NOTE} No supported AUR helper detected."
-
-    local selection
 
     if ! selection=$(
         whiptail --title "AUR Helper Required" \
@@ -802,9 +818,7 @@ resolve_aur_helper() {
             ;;
     esac
 
-    log_message "${INFO} Selected AUR helper: $aur_helper"
-
-    return 0
+    log_message "${INFO} Selected AUR helper: ${aur_helper}"
 }
 
 # ============================================================
@@ -812,20 +826,18 @@ resolve_aur_helper() {
 # ============================================================
 
 require_script() {
-    local script="$1"
+    local script="${1:-}"
     local path="${SCRIPT_DIRECTORY}/${script}"
 
-    if [[ -L "$path" ]]; then
-        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $path"
+    if [[ -L "$path" || ! -f "$path" ]]; then
+        log_message "${ERROR} Invalid or missing installation script: ${path}"
         return 1
     fi
 
-    if [[ ! -f "$path" ]]; then
-        log_message "${ERROR} Required installation script missing: $path"
+    if [[ ! -r "$path" ]]; then
+        log_message "${ERROR} Installation script is not readable: ${path}"
         return 1
     fi
-
-    return 0
 }
 
 validate_script_files() {
@@ -843,7 +855,7 @@ validate_script_files() {
     local option
 
     if [[ -L "$SCRIPT_DIRECTORY" || ! -d "$SCRIPT_DIRECTORY" ]]; then
-        log_message "${ERROR} Invalid installation script directory: $SCRIPT_DIRECTORY"
+        log_message "${ERROR} Invalid installation script directory."
         return 1
     fi
 
@@ -877,7 +889,7 @@ validate_script_files() {
             rog)        required_scripts+=(rog.sh) ;;
             dots)       required_scripts+=(dotfiles-main.sh) ;;
             *)
-                log_message "${ERROR} Unsupported installation option: $option"
+                log_message "${ERROR} Unsupported installation option: ${option}"
                 return 1
                 ;;
         esac
@@ -895,32 +907,28 @@ validate_script_files() {
 # ============================================================
 
 execute_script() {
-    local script="$1"
+    local script="${1:-}"
     local script_path="${SCRIPT_DIRECTORY}/${script}"
     local rc
 
-    if [[ -L "$script_path" || ! -f "$script_path" ]]; then
-        log_message "${ERROR} Invalid or missing script: $script_path"
+    if [[ -L "$script_path" || ! -f "$script_path" || ! -r "$script_path" ]]; then
+        log_message "${ERROR} Invalid or missing script: ${script_path}"
         return 1
     fi
 
-    log_message "${INFO} Executing: $script"
+    log_message "${INFO} Executing: ${script}"
 
-    # The parent owns logging and AUR helper selection.
-    # Child scripts receive the selected helper explicitly.
+    # The parent captures child output and owns the log.
+    # LOG is deliberately not exported to child processes.
     if HETFS_AUR_HELPER="$aur_helper" \
         bash "$script_path" 2>&1 | tee -a "$LOG"; then
-
-        log_message "${OK} Completed: $script"
+        log_message "${OK} Completed: ${script}"
+        return 0
     else
         rc=$?
-
-        log_message "${ERROR} Execution failed: $script (exit ${rc})"
-
+        log_message "${ERROR} Execution failed: ${script} (exit ${rc})"
         return "$rc"
     fi
-
-    return 0
 }
 
 # ============================================================
@@ -1027,7 +1035,6 @@ select_options() {
                 --yesno \
                 "You have not selected the HETFS Hyprland dotfiles.\n\nContinue without them?" \
                 12 75; then
-
                 continue
             fi
 
@@ -1044,7 +1051,6 @@ select_options() {
 
         if whiptail --title "Confirm Installation" \
             --yesno "$confirmation" 25 75; then
-
             log_message "${OK} Installation choices confirmed."
             break
         fi
@@ -1078,48 +1084,39 @@ install_selected_options() {
                     execute_script sddm.sh
                 fi
                 ;;
-
             nvidia)
                 log_message "${INFO} Configuring NVIDIA..."
                 execute_script nvidia.sh
                 ;;
-
             nouveau)
                 log_message "${INFO} Configuring Nouveau blacklist..."
                 execute_script nvidia_nouveau.sh
                 ;;
-
             gtk_themes)
                 log_message "${INFO} Installing GTK themes..."
                 execute_script gtk_themes.sh
                 ;;
-
             input_group)
                 log_message "${INFO} Configuring input group..."
                 execute_script InputGroup.sh
                 ;;
-
             quickshell)
                 log_message "${INFO} Installing Quickshell..."
                 execute_script quickshell.sh
                 ;;
-
             xdph)
                 log_message "${INFO} Installing XDG Desktop Portal..."
                 execute_script xdph.sh
                 ;;
-
             bluetooth)
                 log_message "${INFO} Configuring Bluetooth..."
                 execute_script bluetooth.sh
                 ;;
-
             thunar)
                 log_message "${INFO} Installing Thunar..."
                 execute_script thunar.sh
                 execute_script thunar_default.sh
                 ;;
-
             sddm_theme)
                 if [[ "$sddm_install_skipped" == true ]]; then
                     log_message "${WARN} SDDM theme skipped because SDDM installation was skipped."
@@ -1128,29 +1125,24 @@ install_selected_options() {
                     execute_script sddm_theme.sh
                 fi
                 ;;
-
             zsh)
                 log_message "${INFO} Installing Zsh..."
                 execute_script zsh.sh
                 ;;
-
             pokemon)
                 log_message "${INFO} Installing Pokemon color scripts..."
                 execute_script zsh_pokemon.sh
                 ;;
-
             rog)
                 log_message "${INFO} Installing ASUS ROG packages..."
                 execute_script rog.sh
                 ;;
-
             dots)
                 log_message "${INFO} Installing HETFS dotfiles..."
                 execute_script dotfiles-main.sh
                 ;;
-
             *)
-                log_message "${ERROR} Unexpected installation option: $option"
+                log_message "${ERROR} Unexpected installation option: ${option}"
                 return 1
                 ;;
         esac
@@ -1168,15 +1160,18 @@ install_fastfetch_assets() {
     local config_root="${HOME}/.config"
     local destination="${config_root}/fastfetch"
 
-    [[ -d "$source" ]] || return 0
+    if [[ ! -e "$source" && ! -L "$source" ]]; then
+        log_message "${WARN} Fastfetch assets are absent. Skipping asset installation."
+        return 0
+    fi
 
-    if [[ -L "$source" ]]; then
-        log_message "${ERROR} Fastfetch asset source must not be a symbolic link."
+    if [[ -L "$source" || ! -d "$source" ]]; then
+        log_message "${ERROR} Fastfetch asset source is not a regular directory."
         return 1
     fi
 
     if [[ -L "$config_root" ]]; then
-        log_message "${ERROR} User configuration directory must not be a symbolic link: ${config_root}"
+        log_message "${ERROR} User configuration directory must not be a symbolic link."
         return 1
     fi
 
@@ -1186,7 +1181,7 @@ install_fastfetch_assets() {
     fi
 
     if [[ -e "$destination" && ! -d "$destination" ]]; then
-        log_message "${ERROR} Fastfetch destination exists but is not a directory."
+        log_message "${ERROR} Fastfetch destination is not a directory."
         return 1
     fi
 
@@ -1194,8 +1189,7 @@ install_fastfetch_assets() {
 
     mkdir -p -- "$destination"
 
-    # -n prevents overwriting existing user files.
-    # Existing directories receive missing files only.
+    # Never overwrite existing user files.
     cp -an -- "${source}/." "$destination/"
 
     log_message "${OK} Fastfetch assets processed."
@@ -1247,13 +1241,15 @@ EOF
 # ============================================================
 
 main() {
+    local preset_seen=false
+    local active_list
+    local answer
+
     check_bash_version
 
     # --------------------------------------------------------
     # Argument parsing
     # --------------------------------------------------------
-
-    local preset_seen=false
 
     while (( $# > 0 )); do
         case "$1" in
@@ -1272,12 +1268,10 @@ main() {
                 preset_seen=true
                 shift 2
                 ;;
-
             --help|-h)
                 usage
                 exit 0
                 ;;
-
             *)
                 printf '[ERROR] Unknown argument: %s\n\n' "$1" >&2
                 usage
@@ -1299,11 +1293,12 @@ main() {
 
     log_message "${INFO} Starting HETFS Arch-Hyprland installer."
 
+    check_interactive_terminal
     check_sudo
     check_pulseaudio
 
-    install_whiptail
-    install_pciutils
+    install_required_package libnewt whiptail
+    install_required_package pciutils lspci
 
     # --------------------------------------------------------
     # System update status
@@ -1336,12 +1331,11 @@ main() {
         --yesno \
         "Would you like to proceed with the HETFS Arch-Hyprland installation?" \
         9 65; then
-
         log_message "${INFO} User cancelled installation."
         exit 0
     fi
 
-    log_message "${OK} ${MAGENTA}HETFS${RESET} continuing with installation."
+    log_message "${OK} HETFS Arch-Hyprland installation confirmed."
 
     # --------------------------------------------------------
     # Load preset
@@ -1349,7 +1343,7 @@ main() {
 
     if [[ -n "$PRESET_FILE" ]]; then
         if ! load_preset "$PRESET_FILE"; then
-            log_message "${ERROR} Preset validation failed. Installation cannot continue."
+            log_message "${ERROR} Preset validation failed."
             exit 1
         fi
     fi
@@ -1366,8 +1360,6 @@ main() {
 
     if check_display_managers_running; then
         sddm_available=false
-
-        local active_list
         active_list="$(printf '%s\n' "${active_services[@]}")"
 
         show_message "Active Display Manager Detected" \
@@ -1395,10 +1387,6 @@ main() {
             12 65
     fi
 
-    # --------------------------------------------------------
-    # Apply hardware-dependent preset constraints
-    # --------------------------------------------------------
-
     apply_hardware_constraints
 
     # --------------------------------------------------------
@@ -1408,7 +1396,7 @@ main() {
     select_options
 
     # --------------------------------------------------------
-    # Validate required scripts before installing
+    # Validate scripts before installation
     # --------------------------------------------------------
 
     validate_script_files
@@ -1432,7 +1420,7 @@ main() {
             execute_script paru.sh
             ;;
         *)
-            log_message "${ERROR} Unsupported AUR helper: $aur_helper"
+            log_message "${ERROR} Unsupported AUR helper: ${aur_helper}"
             return 1
             ;;
     esac
@@ -1443,7 +1431,7 @@ main() {
     execute_script hyprland.sh
 
     # --------------------------------------------------------
-    # Optional installation
+    # Optional features
     # --------------------------------------------------------
 
     install_selected_options
@@ -1478,8 +1466,6 @@ main() {
 
         blank
 
-        local answer
-
         while true; do
             printf '%s Would you like to reboot now? (y/n): ' "$CAT"
 
@@ -1501,7 +1487,6 @@ main() {
 
                     break
                     ;;
-
                 n|no)
                     log_message "${INFO} Reboot skipped."
 
@@ -1511,7 +1496,6 @@ main() {
 
                     break
                     ;;
-
                 *)
                     printf '%s Please enter y or n.\n' "$WARN"
                     ;;
@@ -1522,7 +1506,6 @@ main() {
 
         printf '%sThank you for using %sHETFS Arch-Hyprland%s.\n' \
             "$SKY_BLUE" "$MAGENTA" "$RESET"
-
     else
         log_message "${ERROR} Hyprland installation could not be verified."
         log_message "${NOTE} Review the installation log: ${LOG}"
@@ -1537,5 +1520,4 @@ main() {
 # ============================================================
 # Entrypoint
 # ============================================================
-
 main "$@"
