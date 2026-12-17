@@ -26,6 +26,7 @@
 
 set -Eeuo pipefail
 IFS=$' \t\n'
+umask 077
 
 # ============================================================
 # Constants and paths
@@ -35,8 +36,8 @@ readonly MIN_BASH_MAJOR=4
 readonly MIN_BASH_MINOR=4
 
 readonly SCRIPT_DIR="$(
-    cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-    pwd -P
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd -P
 )"
 
 readonly SCRIPT_DIRECTORY="${SCRIPT_DIR}/install-scripts"
@@ -82,24 +83,6 @@ sddm_install_skipped=false
 
 system_update_status="unknown"
 system_update_details=""
-
-# ============================================================
-# Bash version validation
-# ============================================================
-
-check_bash_version() {
-    if (( BASH_VERSINFO[0] < MIN_BASH_MAJOR )) ||
-       (( BASH_VERSINFO[0] == MIN_BASH_MAJOR &&
-          BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
-
-        printf '[ERROR] Bash >= %s.%s is required. Found: %s\n' \
-            "$MIN_BASH_MAJOR" \
-            "$MIN_BASH_MINOR" \
-            "$BASH_VERSION" >&2
-
-        exit 1
-    fi
-}
 
 # ============================================================
 # Terminal colors
@@ -169,13 +152,54 @@ log_message() {
     timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
     plain="$(printf '%s' "$message" | strip_ansi)"
 
-    printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
+    if [[ -f "$LOG" && ! -L "$LOG" ]]; then
+        printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
+    fi
+
     printf '%s - %s\n' "$timestamp" "$message"
 }
 
 initialize_logging() {
+    if [[ -L "$LOG_DIR" ]]; then
+        printf '[ERROR] Log directory must not be a symbolic link: %s\n' \
+            "$LOG_DIR" >&2
+        return 1
+    fi
+
     mkdir -p -- "$LOG_DIR"
+
+    if [[ ! -d "$LOG_DIR" || -L "$LOG_DIR" ]]; then
+        printf '[ERROR] Invalid log directory: %s\n' "$LOG_DIR" >&2
+        return 1
+    fi
+
+    if [[ -L "$LOG" ]]; then
+        printf '[ERROR] Log file must not be a symbolic link: %s\n' \
+            "$LOG" >&2
+        return 1
+    fi
+
+    if [[ -e "$LOG" && ! -f "$LOG" ]]; then
+        printf '[ERROR] Log path is not a regular file: %s\n' \
+            "$LOG" >&2
+        return 1
+    fi
+
     touch -- "$LOG"
+    chmod 600 -- "$LOG"
+
+    # Prevent multiple installer instances from running concurrently.
+    if [[ -L "${LOG_DIR}/.installer.lock" ]]; then
+        printf '[ERROR] Installer lock must not be a symbolic link.\n' >&2
+        return 1
+    fi
+
+    exec 9>"${LOG_DIR}/.installer.lock"
+
+    if ! flock -n 9; then
+        printf '[ERROR] Another HETFS installer instance is running.\n' >&2
+        return 1
+    fi
 
     # Best-effort rotation. Never interrupt an installation.
     find "$LOG_DIR" \
@@ -217,7 +241,7 @@ handle_error() {
 
     printf '[FATAL] Command: %s\n' "$failed_command" >&2
 
-    if [[ -f "$LOG" ]]; then
+    if [[ -f "$LOG" && ! -L "$LOG" ]]; then
         log_message "${ERROR} Installation aborted at line ${line}. Exit code: ${rc}" || true
         log_message "${NOTE} Check the installation log: ${LOG}" || true
     fi
@@ -230,7 +254,7 @@ handle_exit() {
 
     trap - EXIT
 
-    if (( rc != 0 )) && [[ -f "$LOG" ]]; then
+    if (( rc != 0 )) && [[ -f "$LOG" && ! -L "$LOG" ]]; then
         log_message "${ERROR} Installer exited with status ${rc}." || true
     fi
 
@@ -239,6 +263,24 @@ handle_exit() {
 
 trap handle_error ERR
 trap handle_exit EXIT
+
+# ============================================================
+# Bash version validation
+# ============================================================
+
+check_bash_version() {
+    if (( BASH_VERSINFO[0] < MIN_BASH_MAJOR )) ||
+       (( BASH_VERSINFO[0] == MIN_BASH_MAJOR &&
+          BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
+
+        printf '[ERROR] Bash >= %s.%s is required. Found: %s\n' \
+            "$MIN_BASH_MAJOR" \
+            "$MIN_BASH_MINOR" \
+            "$BASH_VERSION" >&2
+
+        exit 1
+    fi
+}
 
 # ============================================================
 # System preflight
@@ -266,17 +308,46 @@ check_arch() {
     fi
 }
 
+check_required_commands() {
+    local -a required_commands=(
+        awk
+        chmod
+        cp
+        date
+        find
+        flock
+        grep
+        id
+        mkdir
+        pacman
+        realpath
+        sed
+        tee
+        touch
+    )
+
+    local command_name
+
+    for command_name in "${required_commands[@]}"; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            printf '[ERROR] Required command not found: %s\n' \
+                "$command_name" >&2
+            return 1
+        fi
+    done
+}
+
 check_sudo() {
     if ! command -v sudo >/dev/null 2>&1; then
         printf '[ERROR] sudo is required but not installed.\n' >&2
-        exit 1
+        return 1
     fi
 
     log_message "${NOTE} Validating sudo permissions..."
 
     if ! sudo -v; then
         log_message "${ERROR} Sudo authentication failed."
-        exit 1
+        return 1
     fi
 }
 
@@ -284,7 +355,7 @@ check_pulseaudio() {
     if pacman -Qq pulseaudio >/dev/null 2>&1; then
         log_message "${ERROR} PulseAudio is installed."
         log_message "${NOTE} Resolve the PulseAudio/PipeWire conflict before continuing."
-        exit 1
+        return 1
     fi
 }
 
@@ -320,24 +391,20 @@ check_system_updates() {
             if [[ -n "$output" ]]; then
                 system_update_status="pending"
                 system_update_details="$output"
-
                 log_message "${WARN} Available system updates were detected."
             else
                 system_update_status="current"
-
                 log_message "${OK} No pending updates were reported."
             fi
             ;;
 
         2)
             system_update_status="current"
-
             log_message "${OK} No pending updates were reported."
             ;;
 
         *)
             system_update_status="unknown"
-
             log_message "${WARN} Unable to determine system update status."
             log_message "${NOTE} checkupdates exited with status ${rc}."
             ;;
@@ -465,21 +532,17 @@ resolve_preset_path() {
         presets/default.conf)
             candidate="${PRESET_DIR}/default.conf"
             ;;
-
         presets/minimal.conf)
             candidate="${PRESET_DIR}/minimal.conf"
             ;;
-
         presets/gaming.conf)
             candidate="${PRESET_DIR}/gaming.conf"
             ;;
-
         "${PRESET_DIR}/default.conf"|\
         "${PRESET_DIR}/minimal.conf"|\
         "${PRESET_DIR}/gaming.conf")
             candidate="$preset"
             ;;
-
         *)
             log_message "${ERROR} Preset path is not permitted: $preset"
             return 1
@@ -512,7 +575,6 @@ resolve_preset_path() {
         "${PRESET_DIR}/gaming.conf")
             printf '%s\n' "$resolved_path"
             ;;
-
         *)
             log_message "${ERROR} Resolved preset path is not permitted."
             return 1
@@ -564,7 +626,7 @@ load_preset() {
 
     done < "$abs"
 
-    # Apply only after the entire preset has passed validation.
+    # Apply values only after the entire preset passes validation.
     for key in "${!parsed_values[@]}"; do
         printf -v "$key" '%s' "${parsed_values[$key]}"
     done
@@ -579,7 +641,7 @@ load_preset() {
 # ============================================================
 
 check_display_managers_running() {
-    local services=(
+    local -a services=(
         display-manager.service
         gdm.service
         lightdm.service
@@ -591,18 +653,13 @@ check_display_managers_running() {
     active_services=()
 
     local service
-    local active
 
     command -v systemctl >/dev/null 2>&1 || return 1
 
     for service in "${services[@]}"; do
         if systemctl is-active --quiet "$service" 2>/dev/null; then
-            active="$service"
-
-            # Avoid duplicate entries when display-manager.service
-            # resolves to one of the known service aliases.
-            if [[ ! " ${active_services[*]} " == *" ${active} "* ]]; then
-                active_services+=("$active")
+            if [[ ! " ${active_services[*]} " == *" ${service} "* ]]; then
+                active_services+=("$service")
             fi
         fi
     done
@@ -678,7 +735,6 @@ parse_selection() {
     local raw="$1"
 
     raw="${raw//\"/}"
-
     options=()
 
     [[ -n "${raw//[[:space:]]/}" ]] || return 1
@@ -759,13 +815,13 @@ require_script() {
     local script="$1"
     local path="${SCRIPT_DIRECTORY}/${script}"
 
-    if [[ ! -f "$path" ]]; then
-        log_message "${ERROR} Required installation script missing: $path"
+    if [[ -L "$path" ]]; then
+        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $path"
         return 1
     fi
 
-    if [[ -L "$path" ]]; then
-        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $path"
+    if [[ ! -f "$path" ]]; then
+        log_message "${ERROR} Required installation script missing: $path"
         return 1
     fi
 
@@ -786,6 +842,11 @@ validate_script_files() {
     local script
     local option
 
+    if [[ -L "$SCRIPT_DIRECTORY" || ! -d "$SCRIPT_DIRECTORY" ]]; then
+        log_message "${ERROR} Invalid installation script directory: $SCRIPT_DIRECTORY"
+        return 1
+    fi
+
     case "$aur_helper" in
         yay)
             required_scripts+=(yay.sh)
@@ -801,48 +862,20 @@ validate_script_files() {
 
     for option in "${options[@]}"; do
         case "$option" in
-            sddm)
-                required_scripts+=(sddm.sh)
-                ;;
-            nvidia)
-                required_scripts+=(nvidia.sh)
-                ;;
-            nouveau)
-                required_scripts+=(nvidia_nouveau.sh)
-                ;;
-            gtk_themes)
-                required_scripts+=(gtk_themes.sh)
-                ;;
-            input_group)
-                required_scripts+=(InputGroup.sh)
-                ;;
-            quickshell)
-                required_scripts+=(quickshell.sh)
-                ;;
-            xdph)
-                required_scripts+=(xdph.sh)
-                ;;
-            bluetooth)
-                required_scripts+=(bluetooth.sh)
-                ;;
-            thunar)
-                required_scripts+=(thunar.sh thunar_default.sh)
-                ;;
-            sddm_theme)
-                required_scripts+=(sddm_theme.sh)
-                ;;
-            zsh)
-                required_scripts+=(zsh.sh)
-                ;;
-            pokemon)
-                required_scripts+=(zsh_pokemon.sh)
-                ;;
-            rog)
-                required_scripts+=(rog.sh)
-                ;;
-            dots)
-                required_scripts+=(dotfiles-main.sh)
-                ;;
+            sddm)       required_scripts+=(sddm.sh) ;;
+            nvidia)     required_scripts+=(nvidia.sh) ;;
+            nouveau)    required_scripts+=(nvidia_nouveau.sh) ;;
+            gtk_themes) required_scripts+=(gtk_themes.sh) ;;
+            input_group) required_scripts+=(InputGroup.sh) ;;
+            quickshell) required_scripts+=(quickshell.sh) ;;
+            xdph)       required_scripts+=(xdph.sh) ;;
+            bluetooth)  required_scripts+=(bluetooth.sh) ;;
+            thunar)     required_scripts+=(thunar.sh thunar_default.sh) ;;
+            sddm_theme) required_scripts+=(sddm_theme.sh) ;;
+            zsh)        required_scripts+=(zsh.sh) ;;
+            pokemon)    required_scripts+=(zsh_pokemon.sh) ;;
+            rog)        required_scripts+=(rog.sh) ;;
+            dots)       required_scripts+=(dotfiles-main.sh) ;;
             *)
                 log_message "${ERROR} Unsupported installation option: $option"
                 return 1
@@ -866,19 +899,14 @@ execute_script() {
     local script_path="${SCRIPT_DIRECTORY}/${script}"
     local rc
 
-    if [[ ! -f "$script_path" ]]; then
-        log_message "${ERROR} Script not found: $script_path"
-        return 1
-    fi
-
-    if [[ -L "$script_path" ]]; then
-        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $script_path"
+    if [[ -L "$script_path" || ! -f "$script_path" ]]; then
+        log_message "${ERROR} Invalid or missing script: $script_path"
         return 1
     fi
 
     log_message "${INFO} Executing: $script"
 
-    # The parent installer owns logging and AUR helper selection.
+    # The parent owns logging and AUR helper selection.
     # Child scripts receive the selected helper explicitly.
     if HETFS_AUR_HELPER="$aur_helper" \
         bash "$script_path" 2>&1 | tee -a "$LOG"; then
@@ -1044,7 +1072,6 @@ install_selected_options() {
                         14 75
 
                     sddm_install_skipped=true
-
                     log_message "${WARN} SDDM installation skipped."
                 else
                     log_message "${INFO} Installing SDDM..."
@@ -1138,12 +1165,18 @@ install_selected_options() {
 
 install_fastfetch_assets() {
     local source="${ASSETS_DIR}/fastfetch"
-    local destination="${HOME}/.config/fastfetch"
+    local config_root="${HOME}/.config"
+    local destination="${config_root}/fastfetch"
 
     [[ -d "$source" ]] || return 0
 
     if [[ -L "$source" ]]; then
         log_message "${ERROR} Fastfetch asset source must not be a symbolic link."
+        return 1
+    fi
+
+    if [[ -L "$config_root" ]]; then
+        log_message "${ERROR} User configuration directory must not be a symbolic link: ${config_root}"
         return 1
     fi
 
@@ -1162,8 +1195,7 @@ install_fastfetch_assets() {
     mkdir -p -- "$destination"
 
     # -n prevents overwriting existing user files.
-    # Copying the directory contents also fills in missing assets
-    # when the destination already exists.
+    # Existing directories receive missing files only.
     cp -an -- "${source}/." "$destination/"
 
     log_message "${OK} Fastfetch assets processed."
@@ -1260,6 +1292,7 @@ main() {
 
     check_root
     check_arch
+    check_required_commands
 
     initialize_colors
     initialize_logging
@@ -1283,7 +1316,6 @@ main() {
     # --------------------------------------------------------
 
     clear_screen
-
     blank 2
 
     printf '%s\n' \
@@ -1301,7 +1333,8 @@ main() {
     confirm_system_update_status
 
     if ! whiptail --title "Proceed with Installation?" \
-        --yesno "Would you like to proceed with the HETFS Arch-Hyprland installation?" \
+        --yesno \
+        "Would you like to proceed with the HETFS Arch-Hyprland installation?" \
         9 65; then
 
         log_message "${INFO} User cancelled installation."
@@ -1391,11 +1424,18 @@ main() {
     execute_script 00-base.sh
     execute_script pacman.sh
 
-    if [[ "$aur_helper" == "paru" ]]; then
-        execute_script paru.sh
-    else
-        execute_script yay.sh
-    fi
+    case "$aur_helper" in
+        yay)
+            execute_script yay.sh
+            ;;
+        paru)
+            execute_script paru.sh
+            ;;
+        *)
+            log_message "${ERROR} Unsupported AUR helper: $aur_helper"
+            return 1
+            ;;
+    esac
 
     execute_script 01-hypr-pkgs.sh
     execute_script pipewire.sh
@@ -1434,7 +1474,6 @@ main() {
         log_message "${OK} Hyprland installation detected."
 
         printf '\n%s Hyprland is installed.\n' "$OK"
-
         printf '\n%s Rebooting is recommended before using your new environment.\n' "$NOTE"
 
         blank
@@ -1454,7 +1493,12 @@ main() {
             case "$answer" in
                 y|yes)
                     log_message "${INFO} Reboot requested."
-                    systemctl reboot
+
+                    if ! systemctl reboot; then
+                        log_message "${ERROR} Reboot request failed."
+                        return 1
+                    fi
+
                     break
                     ;;
 
@@ -1482,7 +1526,7 @@ main() {
     else
         log_message "${ERROR} Hyprland installation could not be verified."
         log_message "${NOTE} Review the installation log: ${LOG}"
-        exit 1
+        return 1
     fi
 
     blank 2
