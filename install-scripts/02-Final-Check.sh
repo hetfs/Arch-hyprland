@@ -30,7 +30,6 @@ umask 077
 # ============================================================
 
 readonly -a packages=(
-    bottom
     cliphist
     imagemagick
     kvantum
@@ -122,7 +121,6 @@ check_requirements() {
 validate_package_list() {
     local package
     local previous
-    local index
     local -a seen_packages=()
 
     for package in "${packages[@]}"; do
