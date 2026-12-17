@@ -1,70 +1,221 @@
-#!/bin/bash
-# Yay AUR Helper #
-# NOTE: If paru is already installed, yay will not be installed #
+#!/usr/bin/env bash
+#
+# HETFS Arch-Hyprland Installer
+# AUR helper: Yay
+#
+# Package: yay-bin
+# Responsibility: Build, install, and verify Yay.
+#
+# The parent installer owns:
+# - AUR helper selection
+# - Logging
+# - System update policy
+# - Installation orchestration
+#
+# Requirements:
+# - Bash 4.4+
+# - Non-root execution
+# - Git
+# - makepkg
+# - pacman
+# - sudo
+#
 
-pkg="yay-bin"
+set -Eeuo pipefail
 
-## WARNING: DO NOT EDIT BEYOND THIS LINE IF YOU DON'T KNOW WHAT YOU ARE DOING! ##
-# Set the name of the log file to include the current date and time
-LOG="install-$(date +%d-%H%M%S)_yay.log"
+readonly SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd
+)"
 
-# Set some colors for output messages
-OK="$(tput setaf 2)[OK]$(tput sgr0)"
-ERROR="$(tput setaf 1)[ERROR]$(tput sgr0)"
-NOTE="$(tput setaf 3)[NOTE]$(tput sgr0)"
-INFO="$(tput setaf 4)[INFO]$(tput sgr0)"
-WARN="$(tput setaf 1)[WARN]$(tput sgr0)"
-CAT="$(tput setaf 6)[ACTION]$(tput sgr0)"
-MAGENTA="$(tput setaf 5)"
-ORANGE="$(tput setaf 214)"
-WARNING="$(tput setaf 1)"
-YELLOW="$(tput setaf 3)"
-GREEN="$(tput setaf 2)"
-BLUE="$(tput setaf 4)"
-SKY_BLUE="$(tput setaf 6)"
-RESET="$(tput sgr0)"
+readonly REPOSITORY_ROOT="$(
+    cd -- "${SCRIPT_DIR}/.." &&
+        pwd
+)"
 
-# Create Directory for Install Logs
-if [ ! -d Install-Logs ]; then
-  mkdir Install-Logs
+readonly PACKAGE_NAME="yay-bin"
+readonly AUR_REPOSITORY="https://aur.archlinux.org/yay-bin.git"
+
+BUILD_DIR=""
+
+# ------------------------------------------------------------
+# Shared functions
+# ------------------------------------------------------------
+
+if [[ ! -f "${SCRIPT_DIR}/Global_functions.sh" ]]; then
+    printf '[ERROR] Global_functions.sh was not found.\n' >&2
+    exit 1
 fi
 
-# Check for AUR helper and install if not found
-ISAUR=$(command -v yay || command -v paru)
-if [ -n "$ISAUR" ]; then
-  printf "\n%s - ${SKY_BLUE}AUR helper${RESET} already installed, moving on.\n" "${OK}"
-else
-  printf "\n%s - Installing ${SKY_BLUE}$pkg${RESET} from AUR\n" "${NOTE}"
+# shellcheck source=install-scripts/Global_functions.sh
+source "${SCRIPT_DIR}/Global_functions.sh"
 
-  # Check if directory exists and remove it
-  if [ -d "$pkg" ]; then
-    rm -rf "$pkg"
-  fi
-  git clone https://aur.archlinux.org/$pkg.git || {
-    printf "%s - Failed to clone ${YELLOW}$pkg${RESET} from AUR\n" "${ERROR}"
-    exit 1
-  }
-  cd $pkg || {
-    printf "%s - Failed to enter $pkg directory\n" "${ERROR}"
-    exit 1
-  }
-  makepkg -si --noconfirm 2>&1 | tee -a "$LOG" || {
-    printf "%s - Failed to install ${YELLOW}$pkg${RESET} from AUR\n" "${ERROR}"
-    exit 1
-  }
+# ------------------------------------------------------------
+# Cleanup
+# ------------------------------------------------------------
 
-  # moving install logs in to Install-Logs directory
-  mv install*.log ../Install-Logs/ || true
-  cd ..
-fi
+cleanup() {
+    local status=$?
 
-# Update system before proceeding
-printf "\n%s - Performing a full system update to avoid issues.... \n" "${NOTE}"
-ISAUR=$(command -v yay || command -v paru)
+    if [[ -n "${BUILD_DIR}" && -d "${BUILD_DIR}" ]]; then
+        rm -rf -- "${BUILD_DIR}"
+    fi
 
-$ISAUR -Syu --noconfirm 2>&1 | tee -a "$LOG" || {
-  printf "%s - Failed to update system\n" "${ERROR}"
-  exit 1
+    return "${status}"
 }
 
-printf "\n%.0s" {1..2}
+trap cleanup EXIT
+
+# ------------------------------------------------------------
+# Validation
+# ------------------------------------------------------------
+
+require_command() {
+    local command_name="$1"
+
+    if ! command -v "${command_name}" >/dev/null 2>&1; then
+        printf '%s Required command not found: %s\n' \
+            "${ERROR}" "${command_name}" >&2
+        exit 1
+    fi
+}
+
+if [[ "${EUID}" -eq 0 ]]; then
+    printf '%s Do not run this script as root.\n' "${ERROR}" >&2
+    exit 1
+fi
+
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ||
+      ( "${BASH_VERSINFO[0]}" -eq 4 &&
+        "${BASH_VERSINFO[1]}" -lt 4 ) ]]; then
+    printf '%s Bash 4.4 or newer is required.\n' "${ERROR}" >&2
+    exit 1
+fi
+
+if [[ "${HETFS_AUR_HELPER:-yay}" != "yay" ]]; then
+    printf '%s AUR helper selection is "%s", not "yay".\n' \
+        "${ERROR}" "${HETFS_AUR_HELPER}" >&2
+    exit 1
+fi
+
+for command_name in git makepkg pacman sudo mktemp; do
+    require_command "${command_name}"
+done
+
+# ------------------------------------------------------------
+# Existing installation
+# ------------------------------------------------------------
+
+if command -v yay >/dev/null 2>&1; then
+    printf '\n%s Yay is already installed. Skipping installation.\n' \
+        "${OK}"
+
+    yay --version
+    exit 0
+fi
+
+printf '\n%s Installing %s from the AUR.\n' \
+    "${NOTE}" "${PACKAGE_NAME}"
+
+# ------------------------------------------------------------
+# Build environment
+# ------------------------------------------------------------
+
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hetfs-yay.XXXXXX")"
+
+if [[ ! -d "${BUILD_DIR}" ]]; then
+    printf '%s Failed to create temporary build directory.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
+
+# ------------------------------------------------------------
+# Clone AUR repository
+# ------------------------------------------------------------
+
+printf '\n%s Cloning AUR repository.\n' "${INFO}"
+
+git clone -- "${AUR_REPOSITORY}" "${BUILD_DIR}/${PACKAGE_NAME}" || {
+    printf '%s Failed to clone %s.\n' \
+        "${ERROR}" "${PACKAGE_NAME}" >&2
+    exit 1
+}
+
+cd -- "${BUILD_DIR}/${PACKAGE_NAME}"
+
+# ------------------------------------------------------------
+# Build package
+# ------------------------------------------------------------
+
+printf '\n%s Building %s.\n' "${INFO}" "${PACKAGE_NAME}"
+
+# makepkg runs as the regular user.
+# --syncdeps installs missing build dependencies.
+# --cleanbuild starts with a clean build environment.
+# --clean removes build artifacts after packaging.
+
+makepkg --syncdeps --noconfirm --cleanbuild --clean || {
+    printf '%s Failed to build %s.\n' \
+        "${ERROR}" "${PACKAGE_NAME}" >&2
+    exit 1
+}
+
+# ------------------------------------------------------------
+# Validate generated packages
+# ------------------------------------------------------------
+
+printf '\n%s Validating generated package files.\n' "${INFO}"
+
+package_list="$(makepkg --packagelist)" || {
+    printf '%s Could not retrieve generated package list.\n' \
+        "${ERROR}" >&2
+    exit 1
+}
+
+packages=()
+
+while IFS= read -r package_file; do
+    [[ -n "${package_file}" ]] || continue
+
+    if [[ ! -f "${package_file}" ]]; then
+        printf '%s Expected package file not found: %s\n' \
+            "${ERROR}" "${package_file}" >&2
+        exit 1
+    fi
+
+    packages+=("${package_file}")
+done <<< "${package_list}"
+
+if [[ "${#packages[@]}" -eq 0 ]]; then
+    printf '%s No installable package files were generated.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
+
+# ------------------------------------------------------------
+# Install package
+# ------------------------------------------------------------
+
+printf '\n%s Installing generated package files.\n' "${INFO}"
+
+sudo pacman -U --noconfirm "${packages[@]}" || {
+    printf '%s Failed to install %s.\n' \
+        "${ERROR}" "${PACKAGE_NAME}" >&2
+    exit 1
+}
+
+# ------------------------------------------------------------
+# Verify installation
+# ------------------------------------------------------------
+
+if ! command -v yay >/dev/null 2>&1; then
+    printf '%s Yay installation could not be verified.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
+
+printf '\n%s Yay installed successfully.\n' "${OK}"
+
+yay --version
+
+printf '\n%s AUR helper installation completed.\n' "${OK}"
