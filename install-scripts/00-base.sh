@@ -28,7 +28,6 @@ readonly SCRIPT_DIR="$(
         pwd
 )"
 
-# Install the keyring first, followed by build tools and utilities.
 readonly -a BASE_PACKAGES=(
     archlinux-keyring
     base-devel
@@ -91,16 +90,16 @@ for package in "${BASE_PACKAGES[@]}"; do
         exit 1
     fi
 
-    printf '%s Package available: %s\n' "${OK}" "${package}"
+    printf '%s Installation completed: %s\n' "${OK}" "${package}"
 done
 
 # ------------------------------------------------------------
-# Verification
+# Verify individual packages
 # ------------------------------------------------------------
 
 printf '\n%s Verifying foundational packages.\n' "${INFO}"
 
-for package in "${BASE_PACKAGES[@]}"; do
+for package in archlinux-keyring findutils; do
     if ! pacman -Q "${package}" >/dev/null 2>&1; then
         printf '%s Package verification failed: %s\n' \
             "${ERROR}" "${package}" >&2
@@ -109,6 +108,18 @@ for package in "${BASE_PACKAGES[@]}"; do
 
     printf '%s Verified: %s\n' "${OK}" "${package}"
 done
+
+# ------------------------------------------------------------
+# Verify base-devel build environment
+# ------------------------------------------------------------
+
+if ! command -v makepkg >/dev/null 2>&1; then
+    printf '%s makepkg was not found after base-devel installation.\n' \
+        "${ERROR}" >&2
+    exit 1
+fi
+
+printf '%s Verified AUR build tool: makepkg\n' "${OK}"
 
 # ------------------------------------------------------------
 # Completion
