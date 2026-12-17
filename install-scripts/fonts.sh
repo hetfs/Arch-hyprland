@@ -1,11 +1,39 @@
-#!/bin/bash
-# Fonts #
+#!/usr/bin/env bash
+#
+# HETFS Arch-Hyprland Installer
+# Font installation
+#
+# Responsibility:
+# - Install the required fonts for the HETFS desktop configuration.
+# - Install Nerd Font variants for terminal and developer-tool glyphs.
+# - Verify that all requested font packages are installed.
+#
+# The parent installer owns:
+# - Execution order
+# - Logging
+# - User interaction
+# - System update policy
+#
+# Requirements:
+# - Bash 4.4+
+# - Arch Linux
+# - Non-root execution
+# - Global_functions.sh
+#
 
-# These fonts are minimun required for pre-configured dots to work. You can add here as required
-# WARNING! If you remove packages here, dotfiles may not work properly.
-# and also, ensure that packages are present in AUR and official Arch Repo
+set -Eeuo pipefail
+IFS=$' \t\n'
+umask 077
+
+# ============================================================
+# Font Packages
+# ============================================================
 
 fonts=(
+  # ----------------------------------------------------------
+  # Existing fonts
+  # ----------------------------------------------------------
+
   adobe-source-code-pro-fonts
   noto-fonts-emoji
   otf-font-awesome
@@ -16,32 +44,148 @@ fonts=(
   ttf-jetbrains-mono-nerd
   ttf-victor-mono
   noto-fonts
+  ttf-hack-nerd
+  ttf-firacode-nerd
+  otf-codenewroman-nerd
+  ttf-meslo-nerd
 )
 
-## WARNING: DO NOT EDIT BEYOND THIS LINE IF YOU DON'T KNOW WHAT YOU ARE DOING! ##
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ============================================================
+# Script Paths
+# ============================================================
 
-# Change the working directory to the parent directory of the script
-PARENT_DIR="$SCRIPT_DIR/.."
-cd "$PARENT_DIR" || {
-  echo "${ERROR} Failed to change directory to $PARENT_DIR"
-  exit 1
-}
+SCRIPT_DIR="$(
+  cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+    pwd -P
+)"
 
-# Source the global functions script
-if ! source "$(dirname "$(readlink -f "$0")")/Global_functions.sh"; then
-  echo "Failed to source Global_functions.sh"
+GLOBAL_FUNCTIONS="$SCRIPT_DIR/Global_functions.sh"
+
+# ============================================================
+# Shared Functions
+# ============================================================
+
+if [[ ! -f "$GLOBAL_FUNCTIONS" ||
+      -L "$GLOBAL_FUNCTIONS" ||
+      ! -r "$GLOBAL_FUNCTIONS" ]]; then
+  printf 'ERROR: Global_functions.sh is missing, unreadable, or a symlink.\n' >&2
   exit 1
 fi
 
-# Set the name of the log file to include the current date and time
-LOG="Install-Logs/install-$(date +%d-%H%M%S)_fonts.log"
+if ! source "$GLOBAL_FUNCTIONS"; then
+  printf 'ERROR: Failed to load Global_functions.sh.\n' >&2
+  exit 1
+fi
 
-# Installation of main components
-printf "\n%s - Installing necessary ${SKY_BLUE}fonts${RESET}.... \n" "${NOTE}"
+# ============================================================
+# Environment Validation
+# ============================================================
 
-for PKG1 in "${fonts[@]}"; do
-  install_package "$PKG1" "$LOG"
+if (( BASH_VERSINFO[0] < 4 ||
+      (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+  printf 'ERROR: Bash 4.4 or newer is required.\n' >&2
+  exit 1
+fi
+
+if [[ ! -f /etc/arch-release ]]; then
+  printf '%s This installer supports Arch Linux only.\n' \
+    "${ERROR:-ERROR:}" >&2
+  exit 1
+fi
+
+if ! require_not_root; then
+  exit 1
+fi
+
+if ! require_command pacman; then
+  exit 1
+fi
+
+# ============================================================
+# Package Validation
+# ============================================================
+
+declare -A seen_packages=()
+declare -a failed_packages=()
+
+for package in "${fonts[@]}"; do
+  if ! validate_package_name "$package"; then
+    printf '%s Invalid package name: %s\n' \
+      "${ERROR:-ERROR:}" "$package" >&2
+    exit 1
+  fi
+
+  if [[ -n "${seen_packages[$package]:-}" ]]; then
+    printf '%s Duplicate package entry: %s\n' \
+      "${ERROR:-ERROR:}" "$package" >&2
+    exit 1
+  fi
+
+  seen_packages["$package"]=1
 done
 
-printf "\n%.0s" {1..2}
+# ============================================================
+# Font Installation
+# ============================================================
+
+printf '\n%s Installing required fonts...\n' "${NOTE:-INFO:}"
+
+for package in "${fonts[@]}"; do
+  printf '\n%s Installing %s...\n' "${INFO:-INFO:}" "$package"
+
+  if ! install_package "$package"; then
+    printf '%s Installation failed: %s\n' \
+      "${ERROR:-ERROR:}" "$package" >&2
+
+    failed_packages+=("$package")
+  fi
+done
+
+# ============================================================
+# Installation Verification
+# ============================================================
+
+printf '\n%s Verifying font packages...\n' "${NOTE:-INFO:}"
+
+for package in "${fonts[@]}"; do
+  if ! is_package_installed "$package"; then
+    printf '%s Package verification failed: %s\n' \
+      "${ERROR:-ERROR:}" "$package" >&2
+
+    # Avoid reporting the same package twice.
+    already_failed=false
+
+    for failed_package in "${failed_packages[@]}"; do
+      if [[ "$failed_package" == "$package" ]]; then
+        already_failed=true
+        break
+      fi
+    done
+
+    if [[ "$already_failed" == false ]]; then
+      failed_packages+=("$package")
+    fi
+  fi
+done
+
+# ============================================================
+# Final Report
+# ============================================================
+
+if (( ${#failed_packages[@]} > 0 )); then
+  printf '\n%s Font installation completed with failures.\n' \
+    "${ERROR:-ERROR:}" >&2
+
+  printf '\nFailed or unverified packages:\n' >&2
+
+  for package in "${failed_packages[@]}"; do
+    printf '  - %s\n' "$package" >&2
+  done
+
+  exit 1
+fi
+
+printf '\n%s All %d font packages are installed and verified.\n' \
+  "${OK:-SUCCESS:}" "${#fonts[@]}"
+
+exit 0
