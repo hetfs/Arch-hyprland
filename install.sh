@@ -9,6 +9,8 @@
 # Usage:
 #   ./install.sh
 #   ./install.sh --preset presets/default.conf
+#   ./install.sh --preset presets/minimal.conf
+#   ./install.sh --preset presets/gaming.conf
 #   ./install.sh --help
 #
 # Preset format:
@@ -35,6 +37,7 @@ readonly SCRIPT_DIR="$(
 )"
 
 readonly SCRIPT_DIRECTORY="${SCRIPT_DIR}/install-scripts"
+readonly PRESET_DIR="${SCRIPT_DIR}/presets"
 readonly LOG_DIR="${SCRIPT_DIR}/Install-Logs"
 readonly ASSETS_DIR="${SCRIPT_DIR}/assets"
 
@@ -48,6 +51,9 @@ PRESET_FILE=""
 
 declare -a options=()
 declare -a active_services=()
+declare -a checklist_args=()
+
+declare -A preset_values=()
 
 aur_helper=""
 
@@ -65,6 +71,11 @@ dots="OFF"
 input_group="OFF"
 nvidia="OFF"
 nouveau="OFF"
+
+nvidia_detected=false
+input_group_detected=false
+sddm_available=true
+sddm_install_skipped=false
 
 # ============================================================
 # Bash version validation
@@ -150,21 +161,17 @@ log_message() {
     local timestamp plain
 
     timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
-
     plain="$(printf '%s' "$message" | strip_ansi)"
 
     printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
-
     printf '%s - %s\n' "$timestamp" "$message"
 }
 
 initialize_logging() {
     mkdir -p -- "$LOG_DIR"
-
     touch -- "$LOG"
 
-    # Best-effort rotation. Never allow rotation failure to
-    # interrupt an installation.
+    # Best-effort rotation. Never interrupt an installation.
     find "$LOG_DIR" \
         -maxdepth 1 \
         -type f \
@@ -212,9 +219,13 @@ handle_error() {
 handle_exit() {
     local rc=$?
 
+    trap - EXIT
+
     if (( rc != 0 )) && [[ -f "$LOG" ]]; then
-        log_message "${ERROR} Installer exited with status ${rc}."
+        log_message "${ERROR} Installer exited with status ${rc}." || true
     fi
+
+    exit "$rc"
 }
 
 trap handle_error ERR
@@ -258,9 +269,7 @@ check_sudo() {
 check_pulseaudio() {
     if pacman -Qq pulseaudio >/dev/null 2>&1; then
         log_message "${ERROR} PulseAudio is installed."
-
-        log_message "${NOTE} Resolve the PulseAudio/ PipeWire conflict before continuing."
-
+        log_message "${NOTE} Resolve the PulseAudio/PipeWire conflict before continuing."
         exit 1
     fi
 }
@@ -272,14 +281,11 @@ check_pulseaudio() {
 install_base_devel() {
     log_message "${NOTE} Ensuring base-devel is installed..."
 
-    # base-devel is a package group, not a single package.
-    # pacman --needed safely skips already-installed packages.
-
     if sudo pacman -S --needed --noconfirm base-devel; then
         log_message "${OK} base-devel is available."
     else
         log_message "${ERROR} Failed to install base-devel."
-        exit 1
+        return 1
     fi
 }
 
@@ -295,7 +301,7 @@ install_whiptail() {
 
     if ! command -v whiptail >/dev/null 2>&1; then
         log_message "${ERROR} whiptail installation could not be verified."
-        exit 1
+        return 1
     fi
 
     log_message "${OK} whiptail installed successfully."
@@ -313,7 +319,7 @@ install_pciutils() {
 
     if ! pacman -Qq pciutils >/dev/null 2>&1; then
         log_message "${ERROR} pciutils installation could not be verified."
-        exit 1
+        return 1
     fi
 
     log_message "${OK} pciutils installed successfully."
@@ -335,6 +341,74 @@ is_valid_preset_key() {
     esac
 }
 
+resolve_preset_path() {
+    local preset="$1"
+    local candidate
+    local resolved_path
+
+    # Only explicitly approved preset paths are accepted.
+    case "$preset" in
+        presets/default.conf)
+            candidate="${PRESET_DIR}/default.conf"
+            ;;
+
+        presets/minimal.conf)
+            candidate="${PRESET_DIR}/minimal.conf"
+            ;;
+
+        presets/gaming.conf)
+            candidate="${PRESET_DIR}/gaming.conf"
+            ;;
+
+        "${PRESET_DIR}/default.conf"|\
+        "${PRESET_DIR}/minimal.conf"|\
+        "${PRESET_DIR}/gaming.conf")
+            candidate="$preset"
+            ;;
+
+        *)
+            log_message "${ERROR} Preset path is not permitted: $preset"
+            return 1
+            ;;
+    esac
+
+    # Reject a symbolic-link preset directory.
+    if [[ -L "$PRESET_DIR" ]]; then
+        log_message "${ERROR} Preset directory must not be a symbolic link."
+        return 1
+    fi
+
+    # Reject symbolic-link preset files.
+    if [[ -L "$candidate" ]]; then
+        log_message "${ERROR} Symbolic-link presets are not permitted."
+        return 1
+    fi
+
+    if [[ ! -f "$candidate" ]]; then
+        log_message "${ERROR} Preset file not found: $candidate"
+        return 1
+    fi
+
+    if ! resolved_path="$(realpath -e -- "$candidate")"; then
+        log_message "${ERROR} Unable to resolve preset path."
+        return 1
+    fi
+
+    # Verify the final resolved path against the exact whitelist.
+    case "$resolved_path" in
+        "${PRESET_DIR}/default.conf"|\
+        "${PRESET_DIR}/minimal.conf"|\
+        "${PRESET_DIR}/gaming.conf")
+            printf '%s\n' "$resolved_path"
+            ;;
+
+        *)
+            log_message "${ERROR} Resolved preset path is not permitted."
+            return 1
+            ;;
+    esac
+}
+
 load_preset() {
     local preset="$1"
     local abs
@@ -343,20 +417,11 @@ load_preset() {
     local value
     local line_number=0
 
-    if [[ ! -f "$preset" ]]; then
-        log_message "${ERROR} Preset file not found: $preset"
-        return 1
-    fi
+    # Temporary state ensures invalid files cannot partially
+    # modify the installer's configuration.
+    local -A parsed_values=()
 
-    if ! abs="$(realpath -e -- "$preset")"; then
-        log_message "${ERROR} Unable to resolve preset path."
-        return 1
-    fi
-
-    # Only presets physically located inside the repository
-    # are accepted.
-    if [[ "$abs" != "${SCRIPT_DIR}/"* ]]; then
-        log_message "${ERROR} Preset must reside inside the repository."
+    if ! abs="$(resolve_preset_path "$preset")"; then
         return 1
     fi
 
@@ -369,8 +434,8 @@ load_preset() {
         [[ "$line" =~ ^[[:space:]]*$ ]] && continue
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
 
-        # Only allow simple KEY=ON or KEY=OFF assignments.
-        # Never evaluate or execute preset contents.
+        # Accept only simple KEY=ON or KEY=OFF assignments.
+        # Never evaluate preset contents.
         if [[ ! "$line" =~ ^([a-z_]+)[[:space:]]*=[[:space:]]*(ON|OFF)[[:space:]]*$ ]]; then
             log_message "${ERROR} Invalid preset syntax at line ${line_number}."
             return 1
@@ -384,9 +449,19 @@ load_preset() {
             return 1
         fi
 
-        printf -v "$key" '%s' "$value"
+        if [[ -v "parsed_values[$key]" ]]; then
+            log_message "${ERROR} Duplicate preset option '$key' at line ${line_number}."
+            return 1
+        fi
+
+        parsed_values["$key"]="$value"
 
     done < "$abs"
+
+    # Apply configuration only after successful validation.
+    for key in "${!parsed_values[@]}"; do
+        printf -v "$key" '%s' "${parsed_values[$key]}"
+    done
 
     log_message "${OK} Preset loaded successfully."
 
@@ -430,7 +505,35 @@ detect_nvidia() {
 }
 
 detect_input_group() {
-    id -nG "$(id -un)" | tr ' ' '\n' | grep -qx 'input'
+    id -nG | tr ' ' '\n' | grep -qx 'input'
+}
+
+apply_hardware_constraints() {
+    if [[ "$nvidia_detected" != true ]]; then
+        if [[ "$nvidia" == ON || "$nouveau" == ON ]]; then
+            log_message "${WARN} NVIDIA preset options disabled because no NVIDIA GPU was detected."
+        fi
+
+        nvidia="OFF"
+        nouveau="OFF"
+    fi
+
+    if [[ "$input_group_detected" != true ]]; then
+        if [[ "$input_group" == ON ]]; then
+            log_message "${WARN} input_group preset option disabled because the user is already in the input group."
+        fi
+
+        input_group="OFF"
+    fi
+
+    if [[ "$sddm_available" != true ]]; then
+        if [[ "$sddm" == ON || "$sddm_theme" == ON ]]; then
+            log_message "${WARN} SDDM preset options disabled because another display manager is active."
+        fi
+
+        sddm="OFF"
+        sddm_theme="OFF"
+    fi
 }
 
 # ============================================================
@@ -535,6 +638,11 @@ require_script() {
         log_message "${ERROR} Required installation script missing: $path"
         return 1
     fi
+
+    if [[ -L "$path" ]]; then
+        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $path"
+        return 1
+    fi
 }
 
 validate_script_files() {
@@ -629,19 +737,25 @@ validate_script_files() {
 execute_script() {
     local script="$1"
     local script_path="${SCRIPT_DIRECTORY}/${script}"
+    local rc
 
     if [[ ! -f "$script_path" ]]; then
         log_message "${ERROR} Script not found: $script_path"
         return 1
     fi
 
+    if [[ -L "$script_path" ]]; then
+        log_message "${ERROR} Symbolic-link installation scripts are not permitted: $script_path"
+        return 1
+    fi
+
     log_message "${INFO} Executing: $script"
 
-    # Run using Bash without changing repository permissions.
+    # Run with Bash without changing repository permissions.
     if bash "$script_path" 2>&1 | tee -a "$LOG"; then
         log_message "${OK} Completed: $script"
     else
-        local rc=$?
+        rc=$?
 
         log_message "${ERROR} Execution failed: $script (exit ${rc})"
 
@@ -663,7 +777,7 @@ validate_option_dependencies() {
 
     if has_option nouveau && ! has_option nvidia; then
         show_message "Invalid Selection" \
-            "The nouveau blacklist option requires NVIDIA configuration." \
+            "The Nouveau blacklist option requires NVIDIA configuration." \
             10 65
         return 1
     fi
@@ -694,7 +808,7 @@ build_checklist() {
     if [[ "$nvidia_detected" == true ]]; then
         checklist_args+=(
             nvidia "Configure NVIDIA GPU?" "$nvidia"
-            nouveau "Blacklist nouveau?" "$nouveau"
+            nouveau "Blacklist Nouveau?" "$nouveau"
         )
     fi
 
@@ -785,17 +899,19 @@ select_options() {
 
 install_selected_options() {
     local option
+    local active_list
 
     for option in "${options[@]}"; do
         case "$option" in
             sddm)
                 if check_display_managers_running; then
-                    local active_list
                     active_list="$(printf '%s\n' "${active_services[@]}")"
 
                     show_message "Display Manager Conflict" \
-                        "Another display manager is active:\n\n${active_list}\n\nSkipping SDDM." \
+                        "Another display manager is active:\n\n${active_list}\n\nSkipping SDDM and its theme." \
                         14 75
+
+                    sddm_install_skipped=true
 
                     log_message "${WARN} SDDM installation skipped."
                 else
@@ -810,7 +926,7 @@ install_selected_options() {
                 ;;
 
             nouveau)
-                log_message "${INFO} Configuring nouveau blacklist..."
+                log_message "${INFO} Configuring Nouveau blacklist..."
                 execute_script nvidia_nouveau.sh
                 ;;
 
@@ -830,7 +946,7 @@ install_selected_options() {
                 ;;
 
             xdph)
-                log_message "${INFO} Installing XDG desktop portal..."
+                log_message "${INFO} Installing XDG Desktop Portal..."
                 execute_script xdph.sh
                 ;;
 
@@ -846,8 +962,12 @@ install_selected_options() {
                 ;;
 
             sddm_theme)
-                log_message "${INFO} Installing SDDM theme..."
-                execute_script sddm_theme.sh
+                if [[ "$sddm_install_skipped" == true ]]; then
+                    log_message "${WARN} SDDM theme skipped because SDDM installation was skipped."
+                else
+                    log_message "${INFO} Installing SDDM theme..."
+                    execute_script sddm_theme.sh
+                fi
                 ;;
 
             zsh)
@@ -911,16 +1031,23 @@ Usage:
   ./install.sh [OPTIONS]
 
 Options:
-  --preset FILE   Load option defaults from a repository preset.
+  --preset FILE   Load defaults from an approved repository preset.
   --help, -h      Display this help message.
 
 Examples:
   ./install.sh
   ./install.sh --preset presets/default.conf
+  ./install.sh --preset presets/minimal.conf
+  ./install.sh --preset presets/gaming.conf
 
-Presets:
-  Presets support only KEY=ON and KEY=OFF assignments.
-  Preset files must reside inside the repository.
+Approved presets:
+  presets/default.conf
+  presets/minimal.conf
+  presets/gaming.conf
+
+Preset files support only KEY=ON and KEY=OFF assignments.
+Preset files must be regular files in the repository presets directory.
+Symbolic-link presets are not permitted.
 
 All installation choices remain interactive.
 EOF
@@ -937,15 +1064,23 @@ main() {
     # Argument parsing
     # --------------------------------------------------------
 
+    local preset_seen=false
+
     while (( $# > 0 )); do
         case "$1" in
             --preset)
+                if [[ "$preset_seen" == true ]]; then
+                    printf '[ERROR] --preset may only be specified once.\n' >&2
+                    exit 2
+                fi
+
                 if (( $# < 2 )) || [[ -z "$2" ]]; then
                     printf '[ERROR] --preset requires a file argument.\n' >&2
                     exit 2
                 fi
 
                 PRESET_FILE="$2"
+                preset_seen=true
                 shift 2
                 ;;
 
@@ -1020,7 +1155,10 @@ main() {
     # --------------------------------------------------------
 
     if [[ -n "$PRESET_FILE" ]]; then
-        load_preset "$PRESET_FILE"
+        if ! load_preset "$PRESET_FILE"; then
+            log_message "${ERROR} Preset validation failed. Installation cannot continue."
+            exit 1
+        fi
     fi
 
     # --------------------------------------------------------
@@ -1032,8 +1170,6 @@ main() {
     # --------------------------------------------------------
     # Detect display managers
     # --------------------------------------------------------
-
-    local sddm_available=true
 
     if check_display_managers_running; then
         sddm_available=false
@@ -1050,9 +1186,6 @@ main() {
     # Hardware detection
     # --------------------------------------------------------
 
-    local nvidia_detected=false
-    local input_group_detected=false
-
     if detect_nvidia; then
         nvidia_detected=true
 
@@ -1068,6 +1201,12 @@ main() {
             "Your user is not currently in the input group.\n\nYou can select the input group configuration option." \
             12 65
     fi
+
+    # --------------------------------------------------------
+    # Apply hardware-dependent preset constraints
+    # --------------------------------------------------------
+
+    apply_hardware_constraints
 
     # --------------------------------------------------------
     # Select installation options
@@ -1155,7 +1294,6 @@ main() {
             case "$answer" in
                 y|yes)
                     log_message "${INFO} Reboot requested."
-
                     systemctl reboot
                     break
                     ;;
@@ -1183,9 +1321,7 @@ main() {
 
     else
         log_message "${ERROR} Hyprland installation could not be verified."
-
         log_message "${NOTE} Review the installation log: ${LOG}"
-
         exit 1
     fi
 
