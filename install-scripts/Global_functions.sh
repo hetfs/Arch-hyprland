@@ -7,7 +7,7 @@
 #
 # Responsibilities:
 #   - Terminal message colors
-#   - Package-state checks
+#   - Package and package-group state checks
 #   - Package installation and removal
 #   - AUR helper resolution
 #   - Installation progress reporting
@@ -18,7 +18,7 @@
 #   - Install or remove packages
 #   - Start background processes
 #
-# Logging is owned by the parent installer.
+# Logging and process orchestration are owned by the parent installer.
 #
 
 # ============================================================
@@ -43,16 +43,15 @@ RESET=""
 
 initialize_global_colors() {
     [[ -t 1 ]] || return 0
-    [[ -n "${TERM:-}" ]] || return 0
+    [[ -n "${TERM:-}" && "${TERM}" != "dumb" ]] || return 0
     command -v tput >/dev/null 2>&1 || return 0
 
     local colors
+    local green red yellow blue cyan magenta reset orange=""
 
     colors="$(tput colors 2>/dev/null)" || return 0
     [[ "$colors" =~ ^[0-9]+$ ]] || return 0
     (( colors >= 8 )) || return 0
-
-    local green red yellow blue cyan magenta reset
 
     green="$(tput setaf 2 2>/dev/null)" || return 0
     red="$(tput setaf 1 2>/dev/null)" || return 0
@@ -62,6 +61,10 @@ initialize_global_colors() {
     magenta="$(tput setaf 5 2>/dev/null)" || return 0
     reset="$(tput sgr0 2>/dev/null)" || return 0
 
+    if (( colors >= 256 )); then
+        orange="$(tput setaf 214 2>/dev/null)" || orange=""
+    fi
+
     OK="${green}[OK]${reset}"
     ERROR="${red}[ERROR]${reset}"
     NOTE="${yellow}[NOTE]${reset}"
@@ -70,21 +73,19 @@ initialize_global_colors() {
     CAT="${cyan}[ACTION]${reset}"
 
     MAGENTA="$magenta"
+    ORANGE="$orange"
+    WARNING="$red"
     YELLOW="$yellow"
     GREEN="$green"
     BLUE="$blue"
     SKY_BLUE="$cyan"
-    WARNING="$red"
     RESET="$reset"
-
-    if (( colors >= 256 )); then
-        ORANGE="$(tput setaf 214 2>/dev/null)" || ORANGE=""
-    fi
 
     return 0
 }
 
-# Initialize colors without changing shell options or traps.
+# Terminal capability detection only. No shell options, traps,
+# filesystem changes, package operations, or background processes.
 initialize_global_colors
 
 # ============================================================
@@ -125,8 +126,12 @@ aur_helper_cmd() {
     printf '%s\n' "$helper"
 }
 
-# Compatibility variable for scripts that reference ISAUR.
+# Compatibility variable for existing scripts that reference ISAUR.
 # New scripts should call aur_helper_cmd instead.
+#
+# This is a best-effort snapshot taken when the library is sourced.
+# aur_helper_cmd resolves the helper again when called.
+
 ISAUR="${HETFS_AUR_HELPER:-}"
 
 if [[ -z "$ISAUR" ]]; then
@@ -150,9 +155,11 @@ validate_package_name() {
         return 1
     fi
 
+    # Accepts normal Arch package and group names.
+    # Rejects whitespace, slashes, options, and shell metacharacters.
     if [[ ! "$package" =~ ^[A-Za-z0-9][A-Za-z0-9@._+-]*$ ]]; then
         printf '%s\n' \
-            "${ERROR} Invalid package name: ${package}" >&2
+            "${ERROR} Invalid package or group name: ${package}" >&2
         return 1
     fi
 
@@ -163,12 +170,53 @@ validate_package_name() {
 # Package state
 # ============================================================
 
+is_package_installed() {
+    local package="${1:-}"
+
+    validate_package_name "$package" || return 1
+
+    pacman -Qq -- "$package" >/dev/null 2>&1
+}
+
+is_group_installed() {
+    local group="${1:-}"
+    local members
+    local member
+
+    validate_package_name "$group" || return 1
+
+    # Query the sync databases for the group's complete membership.
+    # This does not refresh or synchronize repository databases.
+    members="$(pacman -Sgq "$group" 2>/dev/null)" || return 1
+
+    [[ -n "$members" ]] || return 1
+
+    # A group is installed only when every current group member
+    # is installed locally.
+    while IFS= read -r member; do
+        [[ -n "$member" ]] || continue
+
+        if ! pacman -Qq -- "$member" >/dev/null 2>&1; then
+            return 1
+        fi
+    done <<< "$members"
+
+    return 0
+}
+
 is_installed() {
     local package="${1:-}"
 
     validate_package_name "$package" || return 1
 
-    pacman -Q "$package" >/dev/null 2>&1
+    # First check whether this is an installed package.
+    if is_package_installed "$package"; then
+        return 0
+    fi
+
+    # Fall back to group verification. This supports groups such
+    # as base-devel, which are not installed package records.
+    is_group_installed "$package"
 }
 
 require_not_root() {
@@ -189,46 +237,19 @@ show_progress() {
     local pid="${1:-}"
     local package_name="${2:-package}"
 
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-
-    # Do not render terminal animations in non-interactive sessions.
-    if [[ ! -t 1 || -z "${TERM:-}" ]]; then
-        return 0
+    if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' \
+            "${ERROR} Invalid process ID for progress reporting." >&2
+        return 1
     fi
 
-    local -a spin_chars=(
-        "●○○○○○○○○○"
-        "○●○○○○○○○○"
-        "○○●○○○○○○○"
-        "○○○●○○○○○○"
-        "○○○○●○○○○○"
-        "○○○○○●○○○○"
-        "○○○○○○●○○○"
-        "○○○○○○○●○○"
-        "○○○○○○○○●○"
-        "○○○○○○○○○●"
-    )
-
-    local index=0
-
-    printf '\r%s Installing %s%s%s ...' \
-        "$NOTE" "$YELLOW" "$package_name" "$RESET"
-
-    while kill -0 "$pid" 2>/dev/null; do
-        printf '\r%s Installing %s%s%s %s' \
-            "$NOTE" \
-            "$YELLOW" \
-            "$package_name" \
-            "$RESET" \
-            "${spin_chars[index]}"
-
-        index=$(( (index + 1) % ${#spin_chars[@]} ))
-
-        sleep 0.3
-    done
-
-    printf '\r%s Installing %s%s%s ... Finished.%-20s\n' \
-        "$NOTE" "$YELLOW" "$package_name" "$RESET" ""
+    # This function reports that work has started.
+    # It deliberately does not poll or wait for the process.
+    # The caller owns process lifecycle and exit-status handling.
+    if [[ -t 1 && -n "${TERM:-}" && "${TERM}" != "dumb" ]]; then
+        printf '\r%s Installing %s%s%s ...\n' \
+            "$NOTE" "$YELLOW" "$package_name" "$RESET"
+    fi
 
     return 0
 }
@@ -238,21 +259,41 @@ show_progress() {
 # ============================================================
 
 run_package_command() {
-    local package_name="$1"
-    shift
-
+    local package_name="${1:-}"
     local log_file="${LOG:-}"
     local pid
     local rc
 
+    if (( $# < 2 )); then
+        printf '%s\n' \
+            "${ERROR} run_package_command requires a package name and command." >&2
+        return 2
+    fi
+
+    shift
+
+    if [[ -z "$package_name" ]]; then
+        printf '%s\n' \
+            "${ERROR} Command package name cannot be empty." >&2
+        return 2
+    fi
+
     if [[ -z "$log_file" ]]; then
         # Standalone use without a parent-managed log.
+        # Run in the foreground and preserve the command's status.
         "$@"
         return $?
     fi
 
-    # The parent installer creates and initializes LOG.
-    # This function only appends command output to that file.
+    # LOG must already refer to a log file created by the parent.
+    # This library does not create directories or initialize logs.
+    if [[ ! -f "$log_file" ]]; then
+        printf '%s\n' \
+            "${ERROR} Parent-managed log file does not exist: ${log_file}" >&2
+        return 1
+    fi
+
+    # The parent owns the log. This function only appends command output.
     "$@" >> "$log_file" 2>&1 &
     pid=$!
 
@@ -287,7 +328,7 @@ install_package_pacman() {
         return 1
     fi
 
-    printf '%s Installing package: %s%s%s\n' \
+    printf '%s Installing package or group: %s%s%s\n' \
         "$NOTE" "$YELLOW" "$package" "$RESET"
 
     if run_package_command "$package" \
@@ -310,12 +351,12 @@ install_package_pacman() {
     fi
 
     if ! is_installed "$package"; then
-        printf '\n%s Package installation could not be verified: %s\n' \
+        printf '\n%s Package or group installation could not be verified: %s\n' \
             "$ERROR" "$package" >&2
         return 1
     fi
 
-    printf '%s Package %s%s%s installed successfully.\n' \
+    printf '%s Package or group %s%s%s installed successfully.\n' \
         "$OK" "$YELLOW" "$package" "$RESET"
 
     return 0
@@ -332,7 +373,7 @@ install_package() {
 
     validate_package_name "$package" || return 1
 
-    if is_installed "$package"; then
+    if is_package_installed "$package"; then
         printf '%s Package %s%s%s is already installed. Skipping.\n' \
             "$INFO" "$MAGENTA" "$package" "$RESET"
         return 0
@@ -364,7 +405,7 @@ install_package() {
         return "$rc"
     fi
 
-    if ! is_installed "$package"; then
+    if ! is_package_installed "$package"; then
         printf '\n%s AUR package installation could not be verified: %s\n' \
             "$ERROR" "$package" >&2
         return 1
@@ -394,8 +435,7 @@ install_package_force() {
     printf '%s Reinstalling AUR package: %s%s%s using %s\n' \
         "$NOTE" "$YELLOW" "$package" "$RESET" "$helper"
 
-    # Deliberately omit --needed so the helper does not skip
-    # an already installed package.
+    # Deliberately omit --needed to request reinstallation.
     if run_package_command "$package" \
         "$helper" -S --noconfirm "$package"; then
         rc=0
@@ -415,7 +455,7 @@ install_package_force() {
         return "$rc"
     fi
 
-    if ! is_installed "$package"; then
+    if ! is_package_installed "$package"; then
         printf '\n%s Package reinstallation could not be verified: %s\n' \
             "$ERROR" "$package" >&2
         return 1
@@ -432,8 +472,7 @@ install_package_force() {
 # ============================================================
 
 # Existing scripts may still call install_package_f.
-# Preserve the function name while giving it explicit
-# reinstall semantics.
+# Preserve the function name and its reinstall semantics.
 install_package_f() {
     install_package_force "$@"
 }
@@ -448,7 +487,8 @@ uninstall_package() {
 
     validate_package_name "$package" || return 1
 
-    if ! is_installed "$package"; then
+    # Removal accepts installed packages, not package groups.
+    if ! is_package_installed "$package"; then
         printf '%s Package %s is not installed. Skipping.\n' \
             "$INFO" "$package"
         return 0
@@ -459,7 +499,8 @@ uninstall_package() {
         return 1
     fi
 
-    printf '%s Removing package: %s\n' "$NOTE" "$package"
+    printf '%s Removing package: %s%s%s\n' \
+        "$NOTE" "$YELLOW" "$package" "$RESET"
 
     if run_package_command "$package" \
         sudo pacman -R --noconfirm "$package"; then
@@ -471,17 +512,23 @@ uninstall_package() {
     if (( rc != 0 )); then
         printf '\n%s Package removal failed: %s\n' \
             "$ERROR" "$package" >&2
+
+        if [[ -n "${LOG:-}" ]]; then
+            printf '%s Review the installation log: %s\n' \
+                "$NOTE" "$LOG" >&2
+        fi
+
         return "$rc"
     fi
 
-    if is_installed "$package"; then
+    if is_package_installed "$package"; then
         printf '\n%s Package removal could not be verified: %s\n' \
             "$ERROR" "$package" >&2
         return 1
     fi
 
-    printf '%s Package %s removed successfully.\n' \
-        "$OK" "$package"
+    printf '%s Package %s%s%s removed successfully.\n' \
+        "$OK" "$YELLOW" "$package" "$RESET"
 
     return 0
 }
