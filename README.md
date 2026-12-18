@@ -19,190 +19,274 @@
   </a>
 </p>
 
-Automate your **Arch Linux + Hyprland** setup with a fast, production-ready desktop environment. Get from zero to Hyprland in minutes—not hours.
+A modular installer for configuring an existing Arch Linux installation with the Hyprland desktop environment.
+
+HETFS Arch-Hyprland provides an interactive installation workflow with modular scripts, shared functions, and selectable presets. It installs a curated desktop environment while giving users control over optional components.
 
 ---
 
-## ✨ Features
+## Table of Contents
 
-* ✅ Automated Arch + Hyprland installation
-* ✅ Curated package selection for performance and usability
-* ✅ Centralized dotfile management via [Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots)
-* ✅ Hardware-aware setup (NVIDIA, Intel, AMD support)
-* ✅ Themed components (SDDM, GTK, icons, cursors)
-
----
-
-## ⚠️ Exclusions
-
-* ❌ Custom dotfiles/configurations (pulled separately from [Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots)
-* ❌ Personal data or user customizations
-* ❌ Hands-free unattended installs (some manual choices required)
-
----
-
-## 🛡️ Pre-Installation
-
-### 🔐 Backup First
-
-Use `timeshift` or `snapper` to create a restore point. This script makes **major system changes**—a backup is non-negotiable.
-
-### 🖥️ Requirements
-
-* Minimal **Arch Linux** installation (base/server type)
-* `curl` installed (for auto-install method)
-* Stable internet connection
-* Script must be run from `$HOME` (or any user-owned directory)
+- [Features](#features)
+- [Desktop Environment](#desktop-environment)
+- [Requirements](#requirements)
+- [Installation](#installation)
+  - [Automatic Installation](#automatic-installation)
+  - [Manual Installation](#manual-installation)
+- [Installation Presets](#installation-presets)
+- [Optional Components](#optional-components)
+- [Important Notes](#important-notes)
+- [Uninstallation](#uninstallation)
+- [Logs and Troubleshooting](#logs-and-troubleshooting)
+- [Development](#development)
+- [References](#references)
+- [License](#license)
 
 ---
 
-## 🎧 Audio Setup
+## Features
 
-### Default: PipeWire
-
-The script:
-
-* Installs **PipeWire** (audio + video + Bluetooth)
-* Removes and disables **PulseAudio**
-* Ensures correct routing
-
-If you prefer **PulseAudio**:
-
-1. Edit `install.sh` and comment out `pipewire.sh`, or
-2. Delete `install-scripts/pipewire.sh` before installation
+- 🖥️ Interactive installation powered by **Whiptail**
+- 🧩 Modular installation scripts
+- 📦 Shared package-management functions
+- 🔍 Hardware and display-manager detection
+- ⚙️ Configurable installation presets
+- 🎨 Optional desktop components and themes
+- 📝 Installation logging and package verification
+- 🧹 Selective uninstallation
 
 ---
 
-## 🎮 NVIDIA Graphics
+## Desktop Environment
 
-### Default:
+The default desktop configuration includes:
 
-* Installs **nvidia-dkms** (supports GTX 900+)
-* Configures drivers + environment variables automatically
+| Component | Purpose |
+|---|---|
+| **Hyprland** | Wayland compositor |
+| **WezTerm** | Terminal emulator |
+| **Neovim** | Text editor |
+| **bottom** | System monitor |
+| **Waybar** | Status bar |
+| **Rofi** | Application launcher |
+| **SwayNotificationCenter** | Notification management |
+| **cliphist** | Clipboard history |
+| **grim, slurp, swappy** | Screenshot tools |
+| **swww** | Wallpaper management |
+| **Kvantum, Wallust** | Theme customization |
+| **Fastfetch** | System information |
+| **PipeWire, WirePlumber** | Audio management |
 
-### Legacy Support:
-
-* Edit `install-scripts/nvidia.sh` for older GPUs
-
-⚠️ Important:
-
-* Choosing NVIDIA in the installer blacklists **nouveau**
-* To use **nouveau**, simply skip NVIDIA in the installer
+> The repository's package definitions determine the actual installation defaults.
 
 ---
 
-## ⚡ Installation Methods
+## Requirements
 
-### Auto Install (recommended)
+| Requirement | Details |
+|---|---|
+| **Operating system** | Arch Linux |
+| **Bash** | 4.4 or newer |
+| **User** | Regular user account |
+| **Privileges** | Working `sudo` access |
+| **Network** | Internet connection |
+| **Automatic installation** | `curl` |
+| **Manual installation** | `git` |
+| **Interface** | Whiptail |
+
+**Before installation:**
+
+- Update your Arch Linux system.
+- Resolve existing package-manager issues.
+- Back up important files and configurations.
+- Check hardware compatibility before selecting hardware-specific components.
+- ⚠️ **Do not run the installer as root.**
+
+---
+
+## Installation
+
+Choose either automatic or manual installation.
+
+### Automatic Installation
+
+Run:
 
 ```bash
-sh <(curl -fsSL https://raw.githubusercontent.com/hetfs/Arch-hyprland/main/auto-install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/hetfs/Arch-hyprland/main/auto-install.sh)
 ```
 
-> 🐟 **Fish Shell Users**: Use manual install instead.
+The bootstrap script checks the environment, installs Git if needed, obtains the repository, and launches the installer.
 
-### Manual Install
+> 💡 Review [`auto-install.sh`](https://github.com/hetfs/Arch-hyprland/blob/main/auto-install.sh) before executing it.
 
-```bash
-git clone --depth=1 https://github.com/hetfs/Arch-hyprland.git ~/Arch-Hyprland
-cd ~/Arch-Hyprland
-chmod +x install.sh
-./install.sh
-```
+### Manual Installation
 
----
-
-## 🗑️ Uninstallation
-
-```bash
-sh uninstall.sh
-```
-
-> ⚠️ May destabilize your system. Ensure you have a `timeshift` or `snapper` backup first.
-
----
-
-## ✨ ZSH + Oh-My-ZSH Setup
-
-```bash
-chsh -s $(which zsh)
-zsh
-source ~/.zshrc
-```
-
-* Reboot or log out to apply
-* Default theme: **agnosterzak** (external oh-my-zsh theme)
-* Press `SUPER + SHIFT + O` → pick theme → restart terminal
-* Or manually edit `~/.zshrc` → update `ZSH_THEME="theme-name"`
-* You can find more themes from this [OH-MY-ZSH-THEMES](https://github.com/ohmyzsh/ohmyzsh/wiki/Themes)
-
----
-
-## 📦 Custom Packages
-
-To customize installed packages:
-
-* Edit **`install-scripts/00-hypr-pkgs.sh`**
-
-⚠️ Removing required packages may break the Hyprland Dots.
-
----
-
-## 🚩 Switching to SDDM (from GDM)
-
-Disable GDM:
-
-```bash
-sudo systemctl disable gdm.service
-reboot
-```
-
-After reboot:
-
-1. Log in via TTY
-
-2. `cd ~/Arch-Hyprland`
-
-3. Run:
+1. **Clone the repository:**
 
    ```bash
-   ./install.sh
+   git clone --depth=1 https://github.com/hetfs/Arch-hyprland.git ~/Arch-Hyprland
    ```
 
-4. Select **SDDM** and choose a theme
+2. **Enter the project directory:**
+
+   ```bash
+   cd ~/Arch-Hyprland
+   ```
+
+3. **Run the installer:**
+
+   ```bash
+   bash ./install.sh
+   ```
 
 ---
 
-## 💫 Themes
+## Installation Presets
 
-* **SDDM theme** → [LINK](https://github.com/JaKooLit/simple-sddm-2) modified fork of [LINK](https://github.com/Keyitdev/sddm-astronaut-theme)
-* **GTK + Icons** → [LINK](https://github.com/JaKooLit/GTK-themes-icons) includes **Bibata Modern Ice** cursor
+Presets provide initial selections for the interactive installer.
 
----
+| Preset | Description |
+|---|---|
+| [`default.conf`](presets/default.conf) | General installation with optional features disabled |
+| [`minimal.conf`](presets/minimal.conf) | Minimal selection profile |
+| [`gaming.conf`](presets/gaming.conf) | Broad selection of optional components |
 
-## ⌨️ Keybindings
+**Run a preset:**
 
-* [View Keybinds](https://github.com/hetfs/Arch-hyprland/wiki)
-* In Hyprland: Press `SUPER + H`
+```bash
+bash ./install.sh --preset presets/default.conf
+```
 
----
+Replace `default.conf` with `minimal.conf` or `gaming.conf` as needed.
 
-## 🆘 Support
-
-### Issues
-
-File bugs here → [Arch-Hyprland Issues](https://github.com/hetfs/Arch-hyprland/issues)
-
----
-
-## Community
-
-* Check existing issues first
-* Provide hardware specs + logs
-* [Hyprland](https://hyprland.org/) → Window Manager
-* [Arch Wiki](https://wiki.archlinux.org/) → Arch help
+> ⚠️ **Current limitation:** The installer references `install-scripts/dotfiles-main.sh`, which is missing from the current repository. The `minimal.conf` and `gaming.conf` presets enable the affected component and currently fail selection validation.
+>
+> Use `default.conf` and keep the dotfiles option disabled until this issue is resolved.
+>
+> For a separate dotfiles installation, see [HETFS Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots).
 
 ---
 
-💾 **Remember:** With great automation comes great responsibility. Backup before you automate!
+## Optional Components
 
+The installer provides additional modules for:
+
+| Component | Description |
+|---|---|
+| **Bluetooth** | BlueZ and Blueman |
+| **Thunar** | File manager and supporting utilities |
+| **SDDM** | Display manager |
+| **Catppuccin SDDM** | Mocha Mauve login theme |
+| **GTK themes** | Catppuccin themes and icon collections |
+| **NVIDIA** | NVIDIA graphics configuration |
+| **XDG portals** | Hyprland and GTK portal backends |
+| **Quickshell** | Desktop shell framework |
+| **Zsh** | Shell and plugins |
+| **Pokémon color scripts** | Terminal customization |
+| **ASUS ROG tools** | ASUS hardware-management utilities |
+| **Input group** | Optional input-device permissions |
+
+---
+
+## Important Notes
+
+- **NVIDIA:** Check GPU and kernel compatibility before installation. The module uses the open NVIDIA kernel-module package and does not provide a legacy driver installation path.
+- **Audio:** PipeWire and WirePlumber are included. The installer stops when it detects a conflicting PulseAudio package; it does not remove it automatically.
+- **SDDM:** The module enables the service but does not start it during installation. It also checks for an active conflicting display manager.
+- **GTK themes:** Catppuccin Mocha Mauve is the default. Existing theme directories are preserved. Installing themes does not automatically change your active GTK theme.
+- **Zsh:** Existing shell configuration is preserved by default. Installing Zsh does not automatically change your login shell.
+- **Input group:** Adds the user to the `input` group, which can grant access to input devices. Enable it only if you accept the associated permissions.
+
+---
+
+## Uninstallation
+
+Run the uninstaller from the repository root:
+
+```bash
+bash ./uninstall.sh
+```
+
+The uninstaller provides interactive selections for supported packages and configuration directories.
+
+It uses `pacman -Rns` for selected package removal and records its activity in:
+
+```text
+~/.hyprland-uninstall-logs/
+```
+
+> ⚠️ **Important:** Uninstallation is selective, not a complete system rollback. It does not guarantee restoration of every configuration, service, graphics, or bootloader change. Review the package-manager transaction before confirming removal.
+
+---
+
+## Logs and Troubleshooting
+
+**Installation logs:**
+
+```text
+Install-Logs/
+```
+
+**Uninstallation logs:**
+
+```text
+~/.hyprland-uninstall-logs/
+```
+
+For installation problems, check the latest log and verify:
+
+- Your Arch Linux and Bash versions
+- Your `sudo` access
+- Network and repository connectivity
+- AUR helper availability
+- Hardware compatibility
+- The selected installation preset and components
+
+When reporting an issue, include the relevant log output and package-manager errors. **Remove personal information before sharing logs publicly.**
+
+---
+
+## Development
+
+Contributions are welcome.
+
+**Validate shell syntax:**
+
+```bash
+bash -n install.sh
+bash -n uninstall.sh
+bash -n install-scripts/*.sh
+```
+
+**Run ShellCheck when available:**
+
+```bash
+shellcheck install.sh uninstall.sh install-scripts/*.sh
+```
+
+> Test installation modules on an appropriate Arch Linux environment before submitting changes. Syntax checks alone do not verify package installation, service behavior, or hardware compatibility.
+
+---
+
+## References
+
+- [HETFS Arch-Hyprland](https://github.com/hetfs/Arch-hyprland)
+- [HETFS Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots)
+- [Hyprland](https://hyprland.org/)
+- [Hyprland Wiki](https://wiki.hyprland.org/)
+- [Arch Linux](https://archlinux.org/)
+- [Arch Wiki](https://wiki.archlinux.org/)
+- [Catppuccin GTK](https://github.com/catppuccin/gtk)
+- [Catppuccin SDDM](https://github.com/catppuccin/sddm)
+- [GTK Themes and Icons](https://www.gnome-look.org/)
+
+---
+
+## License
+
+This project is distributed under the **MIT License**. See the [LICENSE](LICENSE) file for details.
+
+---
+
+**HETFS LTD.** — *Code for a Brighter Future.*
