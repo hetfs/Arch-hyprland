@@ -4,7 +4,7 @@ Project: HETFS Arch-Hyprland
 Document: Documentation Structure and Standards
 Version: 1.3
 Status: Proposed
-Repository: "hetfs/Arch-hyprland" (https://github.com/hetfs/Arch-hyprland)
+Repository: [*hetfs/Arch-hyprland*](https://github.com/hetfs/Arch-hyprland)
 Implementation roadmap: "docs/roadmap.md"
 
 ---
