@@ -1,827 +1,630 @@
 #!/usr/bin/env bash
 #
-# HETFS Arch-Hyprland
-# Selective Uninstaller
+# HETFS Arch-Hyprland Selective Uninstaller
 #
-# Responsibility:
-# - Remove user-selected Arch Linux packages.
-# - Remove user-selected HETFS configuration directories.
-# - Preserve all unselected packages and configuration files.
-# - Report successful and failed removal operations.
+# Remove selected packages and user configuration directories installed or
+# managed by this repository. Configuration is backed up by default.
+# System-wide NVIDIA, bootloader, display-manager, audio and theme rollback is
+# intentionally outside this script's scope.
 #
-# Safety:
-# - Must run as a regular user.
-# - Requires explicit confirmation before removal.
-# - Never removes the entire ~/.config directory.
-# - Refuses symbolic-link configuration targets.
-# - Does not automatically remove orphaned packages.
-# - Does not perform system upgrades.
-#
-# Requirements:
-# - Bash 4.4+
-# - Arch Linux
-# - pacman
-# - sudo
-# - whiptail
+# Requirements: Bash 4.4+, Arch Linux, pacman, sudo, whiptail (interactive).
 #
 # Usage:
 #   ./uninstall.sh
-#   ./uninstall.sh --help
+#   ./uninstall.sh --list
+#   ./uninstall.sh --packages waybar,rofi-wayland --directories waybar,rofi
+#   ./uninstall.sh --packages waybar --dry-run
+#   ./uninstall.sh --directories hypr --purge
+#   ./uninstall.sh --yes --packages waybar --directories waybar
 #
+# Exit codes: 0 success | 1 operation/preflight failure | 2 usage error
 
 set -Eeuo pipefail
-IFS=$' \t\n'
+IFS=$'\n\t'
 umask 077
 
-# ============================================================
-# Constants
-# ============================================================
-
+readonly SCRIPT_NAME="${0##*/}"
 readonly MIN_BASH_MAJOR=4
 readonly MIN_BASH_MINOR=4
 
-readonly CONFIG_DIR="${HOME:-}/.config"
-readonly LOG_DIR="${HOME:-}/.hyprland-uninstall-logs"
-
 readonly -a AVAILABLE_PACKAGES=(
-    bottom
-    brightnessctl
-    cava
-    cliphist
-    fastfetch
-    ffmpegthumbnailer
-    grim
-    imagemagick
-    wezterm
-    neovim
-    kvantum
-    mousepad
-    mpv
-    mpv-mpris
-    network-manager-applet
-    nvtop
-    nwg-displays
-    nwg-look
-    pamixer
-    pokemon-colorscripts-git
-    pavucontrol
-    playerctl
-    pyprland
-    qalculate-gtk
-    qt5ct
-    qt6ct
-    quickshell
-    rofi-wayland
-    slurp
-    swappy
-    swaync
-    swww
-    thunar
-    thunar-archive-plugin
-    thunar-volman
-    tumbler
-    wallust
-    waybar
-    wl-clipboard
-    wlogout
-    xdg-desktop-portal-hyprland
-    yad
-    yt-dlp
-    xarchiver
-    hypridle
-    hyprlock
-    hyprpolkitagent
-    hyprland
+    bottom brightnessctl cava cliphist fastfetch ffmpegthumbnailer grim
+    imagemagick wezterm neovim kvantum mousepad mpv mpv-mpris
+    network-manager-applet nvtop nwg-displays nwg-look pamixer
+    pokemon-colorscripts-git pavucontrol playerctl pyprland qalculate-gtk
+    qt5ct qt6ct quickshell rofi-wayland slurp swappy swaync swww thunar
+    thunar-archive-plugin thunar-volman tumbler wallust waybar wl-clipboard
+    wlogout xdg-desktop-portal-hyprland yad yt-dlp xarchiver hypridle
+    hyprlock hyprpolkitagent hyprland
 )
 
 readonly -a AVAILABLE_DIRECTORIES=(
-    hypr
-    waybar
-    wezterm
-    nvim
-    rofi
-    swaync
-    thunar
-    fastfetch
-    swww
-    kitty
+    hypr waybar wezterm nvim rofi swaync thunar fastfetch swww kitty
 )
 
-# ============================================================
-# Runtime state
-# ============================================================
-
+DRY_RUN=false
+ASSUME_YES=false
+PURGE=false
+LIST_ONLY=false
 LOG_FILE=""
+BACKUP_DIR=""
+
+CONFIG_ROOT=""
+BACKUP_ROOT=""
 
 declare -a SELECTED_PACKAGES=()
 declare -a SELECTED_DIRECTORIES=()
+declare -a INSTALLED_TARGETS=()
+declare -a PACKAGE_PLAN=()
 
-packages_removed=0
-packages_skipped=0
-package_errors=0
+declare -i packages_removed=0 packages_skipped=0 package_errors=0
+declare -i directories_backed_up=0 directories_purged=0
 
-directories_removed=0
-directories_skipped=0
-directory_errors=0
+declare -i directories_skipped=0 directory_errors=0
 
-# ============================================================
-# Terminal colors
-# ============================================================
-
-OK=""
-ERROR=""
-NOTE=""
-INFO=""
-WARN=""
-ACTION=""
-MAGENTA=""
-YELLOW=""
-CYAN=""
-RESET=""
-
-initialize_colors() {
-    [[ -t 1 ]] || return 0
-    [[ -n "${TERM:-}" && "$TERM" != "dumb" ]] || return 0
-
-    command -v tput >/dev/null 2>&1 || return 0
-
-    local colors
-    local green red yellow blue cyan magenta reset
-
-    colors="$(tput colors 2>/dev/null)" || return 0
-
-    [[ "$colors" =~ ^[0-9]+$ ]] || return 0
-    (( colors >= 8 )) || return 0
-
-    green="$(tput setaf 2 2>/dev/null)" || return 0
-    red="$(tput setaf 1 2>/dev/null)" || return 0
-    yellow="$(tput setaf 3 2>/dev/null)" || return 0
-    blue="$(tput setaf 4 2>/dev/null)" || return 0
-    cyan="$(tput setaf 6 2>/dev/null)" || return 0
-    magenta="$(tput setaf 5 2>/dev/null)" || return 0
-    reset="$(tput sgr0 2>/dev/null)" || return 0
-
-    OK="${green}[OK]${reset}"
-    ERROR="${red}[ERROR]${reset}"
-    NOTE="${yellow}[NOTE]${reset}"
-    INFO="${blue}[INFO]${reset}"
-    WARN="${red}[WARN]${reset}"
-    ACTION="${cyan}[ACTION]${reset}"
-
-    MAGENTA="$magenta"
-    YELLOW="$yellow"
-    CYAN="$cyan"
-    RESET="$reset"
-}
-
-# ============================================================
+# ---------------------------------------------------------------------------
 # Output and logging
-# ============================================================
+# ---------------------------------------------------------------------------
 
-log_message() {
-    local message="${1:-}"
-    local timestamp
-
-    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
-
-    printf '%s - %s\n' "$timestamp" "$message"
-
+log() {
+    local level="$1"
+    shift
+    local line
+    line="$(date '+%Y-%m-%d %H:%M:%S') [$level] $*"
+    printf '%s\n' "$line"
     if [[ -n "$LOG_FILE" ]]; then
-        # Keep terminal color escape sequences out of the log.
-        local plain_message="$message"
-        plain_message="${plain_message//$'\033'"\["[0-9\;]*m/}"
-
-        printf '%s - %s\n' "$timestamp" "$plain_message" >> "$LOG_FILE"
+        printf '%s\n' "$line" >>"$LOG_FILE"
     fi
 }
 
-log_command() {
-    local rc
+info()    { log INFO "$*"; }
+success() { log OK "$*"; }
+warning() { log WARN "$*"; }
+error()   { log ERROR "$*" >&2; }
 
-    if "$@" 2>&1 | tee -a "$LOG_FILE"; then
-        return 0
-    else
-        rc=$?
-        log_message "${ERROR} Command failed with exit code ${rc}: $*"
-        return "$rc"
-    fi
-}
-
-# ============================================================
-# Banner
-# ============================================================
-
-print_banner() {
-    if [[ -t 1 && -n "${TERM:-}" && "$TERM" != "dumb" ]]; then
-        clear 2>/dev/null || true
-    fi
-
-    printf '\n\n'
-
-    printf '%s\n' \
-        "${MAGENTA}╔═════════════════════════════════════════════════════════╗${RESET}" \
-        "${MAGENTA}║                                                         ║${RESET}" \
-        "${MAGENTA}║              ARCH - HYPRLAND UNINSTALLER                ║${RESET}" \
-        "${MAGENTA}║                                                         ║${RESET}" \
-        "${MAGENTA}║         Selective package and configuration removal    ║${RESET}" \
-        "${MAGENTA}║                                                         ║${RESET}" \
-        "${MAGENTA}╚═════════════════════════════════════════════════════════╝${RESET}"
-
-    printf '\n'
-}
-
-# ============================================================
-# Help
-# ============================================================
-
-show_help() {
-    cat <<EOF
-HETFS Arch-Hyprland Uninstaller
+usage() {
+    cat <<EOF_USAGE
+$SCRIPT_NAME - HETFS Arch-Hyprland selective uninstaller
 
 Usage:
-  ./uninstall.sh
-  ./uninstall.sh --help
+  $SCRIPT_NAME [OPTIONS]
 
 Options:
-  -h, --help    Display this help message.
+  -h, --help                 Show this help.
+      --list                 List selectable packages and directories.
+      --packages LIST        Comma- or space-separated package names.
+      --directories LIST     Comma- or space-separated config directory names.
+      --dry-run              Preview actions without changing the filesystem.
+      --purge                Permanently delete selected config directories.
+      --yes                  Skip confirmation prompts. Requires explicit selections.
 
-Features:
-  - Select packages for removal.
-  - Select configuration directories for removal.
-  - Review selections before removal.
-  - Create a timestamped operation log.
-  - Report successful and failed operations.
-
-Current desktop tools:
-  bottom       System resource monitor
-  wezterm      Terminal emulator
-  neovim       Text editor
+Default directory behavior:
+  Selected directories are moved to a unique backup under:
+  ~/.config-backups/hetfs-uninstall-<timestamp>-<random>/
 
 Package removal:
-  Uses pacman -Rns for each selected package.
-
-Configuration removal:
-  Removes selected directories from:
-  $CONFIG_DIR
+  Selected installed packages are removed in one pacman -Rns transaction.
+  Review the pacman removal plan before confirming. Dependencies selected by
+  pacman may also be removed. No orphan cleanup or system upgrade is run.
 
 Safety:
   - Run as a regular user, not root.
-  - Symbolic-link configuration targets are rejected.
-  - Unselected packages and directories are preserved.
-  - Orphaned packages are not removed automatically.
-  - No system upgrades are performed.
-EOF
+  - Only names in the built-in allowlists are accepted.
+  - Symbolic-link config roots and targets are rejected.
+  - Dry-run does not create logs, backups, or temporary files.
+  - System-wide configuration is not modified by this script.
+EOF_USAGE
 }
 
-# ============================================================
-# Runtime validation
-# ============================================================
-
-check_bash_version() {
-    if (( BASH_VERSINFO[0] < MIN_BASH_MAJOR )) ||
-       (( BASH_VERSINFO[0] == MIN_BASH_MAJOR &&
-          BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
-
-        printf 'Error: Bash %s.%s or newer is required.\n' \
-            "$MIN_BASH_MAJOR" "$MIN_BASH_MINOR" >&2
-
-        printf 'Detected: %s\n' "$BASH_VERSION" >&2
-        return 1
-    fi
+list_options() {
+    printf 'Packages:\n'
+    printf '  %s\n' "${AVAILABLE_PACKAGES[@]}"
+    printf '\nConfiguration directories:\n'
+    printf '  %s\n' "${AVAILABLE_DIRECTORIES[@]}"
 }
 
-check_environment() {
-    if (( EUID == 0 )); then
-        printf '%s Do not run this uninstaller as root.\n' "$ERROR" >&2
-        printf 'Run it using your regular user account.\n' >&2
-        return 1
-    fi
+# ---------------------------------------------------------------------------
+# Argument parsing and selection validation
+# ---------------------------------------------------------------------------
 
-    if [[ -z "${HOME:-}" || ! -d "$HOME" || "$HOME" != /* ]]; then
-        printf '%s HOME is unset or invalid.\n' "$ERROR" >&2
-        return 1
-    fi
-
-    if [[ ! -f /etc/arch-release ]]; then
-        printf '%s This uninstaller supports Arch Linux only.\n' "$ERROR" >&2
-        return 1
-    fi
-
-    local -a required_commands=(
-        pacman
-        sudo
-        whiptail
-        date
-        mkdir
-        mktemp
-        chmod
-        rm
-        tee
-    )
-
-    local command_name
-
-    for command_name in "${required_commands[@]}"; do
-        if ! command -v "$command_name" >/dev/null 2>&1; then
-            printf '%s Required command not found: %s\n' \
-                "$ERROR" "$command_name" >&2
-            return 1
-        fi
+contains() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do
+        [[ "$item" == "$needle" ]] && return 0
     done
-}
-
-# ============================================================
-# Logging initialization
-# ============================================================
-
-initialize_logging() {
-    if [[ -L "$LOG_DIR" ]]; then
-        printf '%s Log directory must not be a symbolic link.\n' \
-            "$ERROR" >&2
-        return 1
-    fi
-
-    if ! mkdir -p -- "$LOG_DIR"; then
-        printf '%s Could not create log directory.\n' "$ERROR" >&2
-        return 1
-    fi
-
-    if [[ ! -d "$LOG_DIR" || -L "$LOG_DIR" ]]; then
-        printf '%s Invalid log directory.\n' "$ERROR" >&2
-        return 1
-    fi
-
-    LOG_FILE="$(
-        mktemp "${LOG_DIR}/uninstall-$(date +%Y%m%d-%H%M%S)-XXXXXX.log"
-    )" || {
-        printf '%s Could not create uninstall log.\n' "$ERROR" >&2
-        return 1
-    }
-
-    if ! chmod 600 "$LOG_FILE"; then
-        printf '%s Could not secure the uninstall log.\n' "$ERROR" >&2
-        return 1
-    fi
-
-    log_message "HETFS Arch-Hyprland uninstaller started."
-    log_message "Log file: $LOG_FILE"
-}
-
-# ============================================================
-# Selection validation
-# ============================================================
-
-is_available_package() {
-    local candidate="${1:-}"
-    local package
-
-    for package in "${AVAILABLE_PACKAGES[@]}"; do
-        [[ "$candidate" == "$package" ]] && return 0
-    done
-
     return 1
 }
 
-is_available_directory() {
-    local candidate="${1:-}"
-    local directory
-
-    for directory in "${AVAILABLE_DIRECTORIES[@]}"; do
-        [[ "$candidate" == "$directory" ]] && return 0
+parse_csv() {
+    local raw="$1" output_name="$2" token
+    local -n output="$output_name"
+    local normalized="${raw//,/ }"
+    local -a values=()
+    output=()
+    read -r -a values <<<"$normalized"
+    for token in "${values[@]}"; do
+        [[ -n "$token" ]] || continue
+        if ! contains "$token" "${output[@]}"; then
+            output+=("$token")
+        fi
     done
-
-    return 1
 }
 
-# ============================================================
-# Package selection
-# ============================================================
-
-select_packages() {
-    local -a choices=()
-    local package_choices
-    local rc
-    local package
-
-    for package in "${AVAILABLE_PACKAGES[@]}"; do
-        choices+=("$package" "$package" "OFF")
-    done
-
-    log_message "Displaying package selection."
-
-    if package_choices="$(
-        whiptail \
-            --title "Select Packages to Uninstall" \
-            --separate-output \
-            --checklist \
-            "Select packages to remove. Use Space to toggle and Tab to navigate." \
-            35 90 25 \
-            "${choices[@]}" \
-            3>&1 1>&2 2>&3
-    )"; then
-        :
-    else
-        rc=$?
-
-        if (( rc == 1 || rc == 255 )); then
-            log_message "Package selection cancelled."
-            return 0
-        fi
-
-        log_message "${ERROR} Package selection dialog failed."
-        return 1
-    fi
-
-    SELECTED_PACKAGES=()
-
-    if [[ -n "$package_choices" ]]; then
-        mapfile -t SELECTED_PACKAGES <<< "$package_choices"
-    fi
-
-    local -a validated=()
-
-    for package in "${SELECTED_PACKAGES[@]}"; do
-        if ! is_available_package "$package"; then
-            log_message "${ERROR} Invalid package selection: $package"
+validate_selection() {
+    local kind="$1" item
+    shift
+    local -n selection="$kind"
+    local -a allowed=("$@")
+    for item in "${selection[@]}"; do
+        if ! contains "$item" "${allowed[@]}"; then
+            error "Unsupported $kind entry: $item"
             return 1
         fi
-
-        validated+=("$package")
     done
-
-    SELECTED_PACKAGES=("${validated[@]}")
-
-    log_message "Selected packages: ${#SELECTED_PACKAGES[@]}"
 }
 
-# ============================================================
-# Configuration directory selection
-# ============================================================
+parse_arguments() {
+    local packages_arg="" directories_arg=""
+    local packages_set=false directories_set=false
 
-select_directories() {
-    local -a choices=()
-    local directory_choices
-    local rc
-    local directory
-
-    for directory in "${AVAILABLE_DIRECTORIES[@]}"; do
-        choices+=("$directory" "$directory configuration" "OFF")
+    while (($#)); do
+        case "$1" in
+            -h|--help) usage; exit 0 ;;
+            --list) LIST_ONLY=true; shift ;;
+            --dry-run) DRY_RUN=true; shift ;;
+            --purge) PURGE=true; shift ;;
+            --yes|-y) ASSUME_YES=true; shift ;;
+            --packages)
+                (($# >= 2)) || { error "--packages requires a value."; return 2; }
+                packages_arg="$2"; packages_set=true; shift 2 ;;
+            --directories)
+                (($# >= 2)) || { error "--directories requires a value."; return 2; }
+                directories_arg="$2"; directories_set=true; shift 2 ;;
+            --)
+                shift
+                (($# == 0)) || { error "Unexpected positional arguments."; return 2; }
+                ;;
+            *) error "Unknown option: $1"; usage >&2; return 2 ;;
+        esac
     done
 
-    log_message "Displaying configuration directory selection."
-
-    if directory_choices="$(
-        whiptail \
-            --title "Select Configuration Directories" \
-            --separate-output \
-            --checklist \
-            "Select directories to remove from ~/.config." \
-            20 80 15 \
-            "${choices[@]}" \
-            3>&1 1>&2 2>&3
-    )"; then
-        :
-    else
-        rc=$?
-
-        if (( rc == 1 || rc == 255 )); then
-            log_message "Configuration directory selection cancelled."
-            return 0
-        fi
-
-        log_message "${ERROR} Configuration selection dialog failed."
-        return 1
+    if [[ "$LIST_ONLY" == true ]]; then
+        [[ "$DRY_RUN" == false && "$PURGE" == false && "$ASSUME_YES" == false &&
+           "$packages_set" == false && "$directories_set" == false ]] || {
+            error "--list cannot be combined with other options."; return 2;
+        }
+        list_options
+        exit 0
     fi
 
-    SELECTED_DIRECTORIES=()
-
-    if [[ -n "$directory_choices" ]]; then
-        mapfile -t SELECTED_DIRECTORIES <<< "$directory_choices"
+    if [[ "$packages_set" == true ]]; then
+        parse_csv "$packages_arg" SELECTED_PACKAGES
+    fi
+    if [[ "$directories_set" == true ]]; then
+        parse_csv "$directories_arg" SELECTED_DIRECTORIES
     fi
 
-    local -a validated=()
-
-    for directory in "${SELECTED_DIRECTORIES[@]}"; do
-        if ! is_available_directory "$directory"; then
-            log_message "${ERROR} Invalid directory selection: $directory"
-            return 1
-        fi
-
-        validated+=("$directory")
-    done
-
-    SELECTED_DIRECTORIES=("${validated[@]}")
-
-    log_message "Selected configuration directories: ${#SELECTED_DIRECTORIES[@]}"
-}
-
-# ============================================================
-# Selection summary
-# ============================================================
-
-confirm_selections() {
-    local package_count="${#SELECTED_PACKAGES[@]}"
-    local directory_count="${#SELECTED_DIRECTORIES[@]}"
-    local package_summary=""
-    local directory_summary=""
-    local item
-
-    if (( package_count == 0 && directory_count == 0 )); then
-        log_message "No packages or configuration directories selected."
+    if [[ "$ASSUME_YES" == true && "$packages_set" == false && "$directories_set" == false ]]; then
+        error "--yes requires explicit --packages and/or --directories selections."
         return 2
     fi
 
-    for item in "${SELECTED_PACKAGES[@]}"; do
-        package_summary+="${item}\n"
-    done
+    validate_selection SELECTED_PACKAGES "${AVAILABLE_PACKAGES[@]}" || return 2
+    validate_selection SELECTED_DIRECTORIES "${AVAILABLE_DIRECTORIES[@]}" || return 2
 
-    for item in "${SELECTED_DIRECTORIES[@]}"; do
-        directory_summary+="${item}\n"
-    done
-
-    local message="The following removal operations are selected:\n\n"
-
-    message+="PACKAGES (${package_count}):\n"
-    message+="${package_summary:-None\n}"
-    message+="\nCONFIGURATION DIRECTORIES (${directory_count}):\n"
-    message+="${directory_summary:-None\n}"
-    message+="\nPackage removal uses pacman -Rns."
-    message+="\nConfiguration removal affects only selected directories."
-    message+="\n\nThis operation cannot be automatically reversed."
-    message+="\n\nDo you want to proceed?"
-
-    whiptail \
-        --title "Final Uninstallation Confirmation" \
-        --yesno "$message" \
-        25 85
+    # If no explicit selections were supplied, use the interactive workflow.
+    if [[ "$packages_set" == false && "$directories_set" == false && "$ASSUME_YES" == false ]]; then
+        INTERACTIVE_SELECTION=true
+    else
+        INTERACTIVE_SELECTION=false
+    fi
 }
 
-# ============================================================
-# Sudo validation
-# ============================================================
+INTERACTIVE_SELECTION=false
 
-validate_sudo() {
-    if ((${#SELECTED_PACKAGES[@]} == 0)); then
+# ---------------------------------------------------------------------------
+# Environment and path validation
+# ---------------------------------------------------------------------------
+
+check_environment() {
+    if (( BASH_VERSINFO[0] < MIN_BASH_MAJOR )) ||
+       (( BASH_VERSINFO[0] == MIN_BASH_MAJOR && BASH_VERSINFO[1] < MIN_BASH_MINOR )); then
+        error "Bash ${MIN_BASH_MAJOR}.${MIN_BASH_MINOR} or newer is required."
+        return 1
+    fi
+    if (( EUID == 0 )); then
+        error "Do not run this uninstaller as root. Run it as your regular user."
+        return 1
+    fi
+    if [[ -z "${HOME:-}" || "$HOME" != /* || ! -d "$HOME" ]]; then
+        error "HOME is unset or invalid."
+        return 1
+    fi
+    if [[ ! -f /etc/arch-release ]]; then
+        error "This uninstaller supports Arch Linux only."
+        return 1
+    fi
+
+    local cmd
+    for cmd in pacman date realpath mkdir mktemp mv rm tee; do
+        command -v "$cmd" >/dev/null 2>&1 || { error "Required command not found: $cmd"; return 1; }
+    done
+    if [[ "$DRY_RUN" == false ]]; then
+        command -v sudo >/dev/null 2>&1 || { error "Required command not found: sudo"; return 1; }
+    fi
+
+    local home_real
+    home_real="$(realpath -e -- "$HOME")" || { error "Cannot resolve HOME."; return 1; }
+    [[ "$home_real" != / ]] || { error "Refusing HOME=/ for safety."; return 1; }
+
+    CONFIG_ROOT="$home_real/.config"
+    BACKUP_ROOT="$home_real/.config-backups"
+
+    if [[ -L "$CONFIG_ROOT" ]]; then
+        error "Refusing symbolic-link config root: $CONFIG_ROOT"
+        return 1
+    fi
+    if [[ -e "$CONFIG_ROOT" && ! -d "$CONFIG_ROOT" ]]; then
+        error "Config root exists but is not a directory: $CONFIG_ROOT"
+        return 1
+    fi
+    if [[ -L "$BACKUP_ROOT" ]]; then
+        error "Refusing symbolic-link backup root: $BACKUP_ROOT"
+        return 1
+    fi
+    if [[ -e "$BACKUP_ROOT" && ! -d "$BACKUP_ROOT" ]]; then
+        error "Backup root exists but is not a directory: $BACKUP_ROOT"
+        return 1
+    fi
+}
+
+initialize_logging() {
+    local log_dir="$HOME/.hyprland-uninstall-logs"
+    [[ ! -L "$log_dir" ]] || { error "Log directory is a symbolic link: $log_dir"; return 1; }
+    mkdir -p -- "$log_dir" || { error "Cannot create log directory."; return 1; }
+    [[ -d "$log_dir" && ! -L "$log_dir" ]] || { error "Invalid log directory."; return 1; }
+    LOG_FILE="$(mktemp "$log_dir/uninstall-$(date +%Y%m%d-%H%M%S)-XXXXXX.log")" || {
+        error "Cannot create log file."; return 1;
+    }
+    chmod 0600 -- "$LOG_FILE" || { error "Cannot secure log file."; return 1; }
+    info "Uninstaller started. Log: $LOG_FILE"
+}
+
+# ---------------------------------------------------------------------------
+# Interactive selection
+# ---------------------------------------------------------------------------
+
+select_with_whiptail() {
+    local kind="$1" title="$2" prompt="$3" height="$4" width="$5" list_height="$6"
+    shift 6
+    local -n destination="$kind"
+    local -a choices=() selected=()
+    local item result rc
+
+    command -v whiptail >/dev/null 2>&1 || { error "whiptail is required for interactive selection."; return 1; }
+    for item in "$@"; do choices+=("$item" "$item" OFF); done
+
+    if result="$(whiptail --title "$title" --separate-output --checklist "$prompt" \
+        "$height" "$width" "$list_height" "${choices[@]}" 3>&1 1>&2 2>&3)"; then
+        :
+    else
+        rc=$?
+        (( rc == 1 || rc == 255 )) && return 2
+        error "Selection dialog failed."
+        return 1
+    fi
+
+    destination=()
+    if [[ -n "$result" ]]; then
+        mapfile -t selected <<<"$result"
+        for item in "${selected[@]}"; do
+            contains "$item" "$@" || { error "Invalid selection returned by whiptail: $item"; return 1; }
+            destination+=("$item")
+        done
+    fi
+}
+
+interactive_select() {
+    local rc
+    if select_with_whiptail SELECTED_PACKAGES "Select packages" \
+        "Select installed packages to remove." 35 90 25 "${AVAILABLE_PACKAGES[@]}"; then
+        :
+    else
+        rc=$?
+        (( rc == 2 )) && { info "Package selection cancelled."; return 2; }
+        return 1
+    fi
+
+    if select_with_whiptail SELECTED_DIRECTORIES "Select configuration" \
+        "Select directories under ~/.config. They are backed up unless --purge is used." \
+        20 80 15 "${AVAILABLE_DIRECTORIES[@]}"; then
+        :
+    else
+        rc=$?
+        (( rc == 2 )) && { info "Directory selection cancelled."; return 2; }
+        return 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Package planning and removal
+# ---------------------------------------------------------------------------
+
+collect_installed_targets() {
+    local package
+    INSTALLED_TARGETS=()
+    for package in "${SELECTED_PACKAGES[@]}"; do
+        if pacman -Qq -- "$package" >/dev/null 2>&1; then
+            INSTALLED_TARGETS+=("$package")
+        else
+            ((packages_skipped += 1))
+            info "Package is not installed; skipping: $package"
+        fi
+    done
+}
+
+plan_package_removal() {
+    local output package
+    PACKAGE_PLAN=()
+    ((${#INSTALLED_TARGETS[@]})) || return 0
+
+    if ! output="$(pacman -Rns -p --print-format '%n' -- "${INSTALLED_TARGETS[@]}")"; then
+        error "pacman could not calculate the removal transaction. No packages were removed."
+        return 1
+    fi
+
+    while IFS= read -r package; do
+        [[ -n "$package" ]] || continue
+        contains "$package" "${PACKAGE_PLAN[@]}" || PACKAGE_PLAN+=("$package")
+    done <<<"$output"
+
+    if ((${#PACKAGE_PLAN[@]} == 0)); then
+        error "pacman returned an empty removal plan for installed targets."
+        return 1
+    fi
+}
+
+show_plan() {
+    printf '\nPackage removal plan (%d package(s)):\n' "${#PACKAGE_PLAN[@]}"
+    if ((${#PACKAGE_PLAN[@]})); then
+        printf '  %s\n' "${PACKAGE_PLAN[@]}"
+    else
+        printf '  (none)\n'
+    fi
+
+    printf '\nConfiguration directories:\n'
+    if ((${#SELECTED_DIRECTORIES[@]})); then
+        local item target
+        for item in "${SELECTED_DIRECTORIES[@]}"; do
+            target="$CONFIG_ROOT/$item"
+            if [[ -L "$target" ]]; then
+                printf '  %s [REFUSED: symbolic link]\n' "$target"
+            elif [[ -d "$target" ]]; then
+                if [[ "$PURGE" == true ]]; then
+                    printf '  %s [PERMANENT DELETE]\n' "$target"
+                else
+                    printf '  %s [BACKUP AND REMOVE FROM CONFIG]\n' "$target"
+                fi
+            else
+                printf '  %s [NOT PRESENT]\n' "$target"
+            fi
+        done
+    else
+        printf '  (none)\n'
+    fi
+    printf '\n'
+}
+
+confirm_plan() {
+    local answer
+    if [[ "$ASSUME_YES" == true || "$DRY_RUN" == true ]]; then return 0; fi
+
+    if [[ -t 0 && -t 1 ]] && command -v whiptail >/dev/null 2>&1; then
+        whiptail --title "Confirm uninstallation" --yesno \
+            "Review the package and configuration plan in the terminal.\n\nContinue?" 12 72
+        return $?
+    fi
+
+    read -r -p "Continue with these operations? [y/N] " answer || return 1
+    [[ "$answer" =~ ^([yY]|[yY][eE][sS])$ ]]
+}
+
+remove_packages() {
+    ((${#INSTALLED_TARGETS[@]})) || return 0
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[dry-run] Would run: sudo pacman -Rns --noconfirm -- ${INSTALLED_TARGETS[*]}"
         return 0
     fi
 
-    log_message "Validating sudo permissions."
-
-    if ! sudo -v; then
-        log_message "${ERROR} Sudo authentication failed."
-        return 1
-    fi
-}
-
-# ============================================================
-# Package removal
-# ============================================================
-
-remove_packages() {
-    local package
-
-    for package in "${SELECTED_PACKAGES[@]}"; do
-        if ! is_available_package "$package"; then
-            log_message "${ERROR} Refusing invalid package name: $package"
-            ((package_errors += 1))
-            continue
-        fi
-
-        if ! pacman -Qq -- "$package" >/dev/null 2>&1; then
-            log_message "${INFO} Package not installed; skipping: $package"
-            ((packages_skipped += 1))
-            continue
-        fi
-
-        log_message "${ACTION} Removing package: $package"
-
-        if log_command sudo pacman -Rns --noconfirm "$package"; then
+    info "Removing selected packages in one pacman transaction."
+    if sudo pacman -Rns --noconfirm -- "${INSTALLED_TARGETS[@]}"; then
+        local package
+        for package in "${INSTALLED_TARGETS[@]}"; do
             if pacman -Qq -- "$package" >/dev/null 2>&1; then
-                log_message "${ERROR} Package remains installed: $package"
+                error "Package remains installed after transaction: $package"
                 ((package_errors += 1))
             else
-                log_message "${OK} Successfully removed: $package"
+                success "Removed package: $package"
                 ((packages_removed += 1))
             fi
-        else
-            log_message "${ERROR} Failed to remove: $package"
-            ((package_errors += 1))
-        fi
-    done
+        done
+    else
+        error "pacman reported a transaction failure. Checking actual package state."
+        local package
+        for package in "${INSTALLED_TARGETS[@]}"; do
+            if pacman -Qq -- "$package" >/dev/null 2>&1; then
+                error "Still installed: $package"
+                ((package_errors += 1))
+            else
+                warning "No longer installed despite transaction error: $package"
+                ((packages_removed += 1))
+            fi
+        done
+    fi
 }
 
-# ============================================================
-# Configuration directory validation
-# ============================================================
+# ---------------------------------------------------------------------------
+# Configuration backup / purge
+# ---------------------------------------------------------------------------
 
-validate_config_root() {
-    if [[ -L "$CONFIG_DIR" ]]; then
-        log_message "${ERROR} Refusing to operate on a symbolic-link .config directory."
+prepare_backup_directory() {
+    [[ "$PURGE" == true ]] && return 0
+    ((${#SELECTED_DIRECTORIES[@]})) || return 0
+    [[ "$DRY_RUN" == true ]] && return 0
+
+    if [[ -L "$BACKUP_ROOT" ]]; then
+        error "Refusing symbolic-link backup root: $BACKUP_ROOT"
         return 1
     fi
+    mkdir -p -m 0700 -- "$BACKUP_ROOT" || { error "Cannot create backup root."; return 1; }
+    [[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]] || { error "Invalid backup root."; return 1; }
 
-    if [[ -e "$CONFIG_DIR" && ! -d "$CONFIG_DIR" ]]; then
-        log_message "${ERROR} .config exists but is not a directory."
-        return 1
-    fi
-
-    return 0
+    BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/hetfs-uninstall-$(date +%Y%m%d-%H%M%S)-XXXXXX")" || {
+        error "Cannot create unique backup directory."; return 1;
+    }
+    chmod 0700 -- "$BACKUP_DIR" || { error "Cannot secure backup directory."; return 1; }
+    info "Configuration backup directory: $BACKUP_DIR"
 }
-
-# ============================================================
-# Configuration directory removal
-# ============================================================
 
 remove_directories() {
-    local directory
-    local target
-
-    validate_config_root || {
-        directory_errors=$((directory_errors + ${#SELECTED_DIRECTORIES[@]}))
-        return 1
-    }
-
-    for directory in "${SELECTED_DIRECTORIES[@]}"; do
-        if ! is_available_directory "$directory"; then
-            log_message "${ERROR} Refusing invalid directory name: $directory"
+    local name target destination
+    for name in "${SELECTED_DIRECTORIES[@]}"; do
+        # The allowlist is checked again immediately before path construction.
+        if ! contains "$name" "${AVAILABLE_DIRECTORIES[@]}"; then
+            error "Refusing unapproved configuration directory: $name"
             ((directory_errors += 1))
             continue
         fi
 
-        target="${CONFIG_DIR}/${directory}"
-
+        target="$CONFIG_ROOT/$name"
         if [[ -L "$target" ]]; then
-            log_message "${ERROR} Refusing symbolic-link target: $target"
+            error "Refusing symbolic-link target: $target"
             ((directory_errors += 1))
             continue
         fi
-
         if [[ ! -e "$target" ]]; then
-            log_message "${INFO} Configuration directory not found; skipping: $target"
             ((directories_skipped += 1))
+            info "Configuration directory not present: $target"
             continue
         fi
-
         if [[ ! -d "$target" ]]; then
-            log_message "${ERROR} Target is not a directory: $target"
+            error "Target is not a directory: $target"
             ((directory_errors += 1))
             continue
         fi
 
-        log_message "${ACTION} Removing configuration directory: $target"
-
-        if rm -rf -- "$target"; then
-            if [[ -e "$target" || -L "$target" ]]; then
-                log_message "${ERROR} Directory remains after removal: $target"
-                ((directory_errors += 1))
+        if [[ "$DRY_RUN" == true ]]; then
+            if [[ "$PURGE" == true ]]; then
+                info "[dry-run] Would permanently delete: $target"
             else
-                log_message "${OK} Successfully removed: $target"
-                ((directories_removed += 1))
+                info "[dry-run] Would move $target into $BACKUP_ROOT/"
+            fi
+            continue
+        fi
+
+        if [[ "$PURGE" == true ]]; then
+            warning "Permanently deleting configuration directory: $target"
+            if rm -rf --one-file-system -- "$target" && [[ ! -e "$target" && ! -L "$target" ]]; then
+                ((directories_purged += 1))
+                success "Purged: $target"
+            else
+                error "Failed to purge: $target"
+                ((directory_errors += 1))
             fi
         else
-            log_message "${ERROR} Failed to remove: $target"
-            ((directory_errors += 1))
+            destination="$BACKUP_DIR/$name"
+            if [[ -e "$destination" || -L "$destination" ]]; then
+                error "Backup destination already exists; refusing overwrite: $destination"
+                ((directory_errors += 1))
+                continue
+            fi
+            if mv -T -- "$target" "$destination"; then
+                ((directories_backed_up += 1))
+                success "Backed up: $target -> $destination"
+            else
+                error "Failed to back up: $target"
+                ((directory_errors += 1))
+            fi
         fi
     done
 }
 
-# ============================================================
-# Final report
-# ============================================================
+# ---------------------------------------------------------------------------
+# Summary and entry point
+# ---------------------------------------------------------------------------
 
 show_summary() {
     local total_errors=$((package_errors + directory_errors))
-
-    printf '\n'
-    log_message "Uninstallation summary"
-    log_message "Packages removed: $packages_removed"
-    log_message "Packages skipped: $packages_skipped"
-    log_message "Package errors: $package_errors"
-    log_message "Directories removed: $directories_removed"
-    log_message "Directories skipped: $directories_skipped"
-    log_message "Directory errors: $directory_errors"
-
-    printf '\n'
-
-    printf '%s\n' \
-        "${MAGENTA}╔═════════════════════════════════════════════════════════╗${RESET}" \
-        "${MAGENTA}║                  UNINSTALLATION SUMMARY                 ║${RESET}" \
-        "${MAGENTA}╚═════════════════════════════════════════════════════════╝${RESET}"
-
-    printf '\n'
-    printf '%s Packages removed: %s\n' "$OK" "$packages_removed"
-    printf '%s Packages skipped: %s\n' "$INFO" "$packages_skipped"
-    printf '%s Package errors: %s\n' "$ERROR" "$package_errors"
-
-    printf '\n'
-    printf '%s Directories removed: %s\n' "$OK" "$directories_removed"
-    printf '%s Directories skipped: %s\n' "$INFO" "$directories_skipped"
-    printf '%s Directory errors: %s\n' "$ERROR" "$directory_errors"
-
-    printf '\n'
-    printf '%s Log file: %s\n' "$INFO" "$LOG_FILE"
-
+    printf '\nUninstallation summary\n'
+    if [[ "$DRY_RUN" == true ]]; then
+        printf '  Packages planned:       %d\n' "${#PACKAGE_PLAN[@]}"
+        printf '  Directories selected:   %d\n' "${#SELECTED_DIRECTORIES[@]}"
+        printf '  Changes performed:      0 (dry-run)\n'
+    else
+        printf '  Packages removed:       %d\n' "$packages_removed"
+        printf '  Directories backed up:  %d\n' "$directories_backed_up"
+        printf '  Directories purged:     %d\n' "$directories_purged"
+    fi
+    printf '  Packages not installed: %d\n' "$packages_skipped"
+    printf '  Package errors:         %d\n' "$package_errors"
+    printf '  Directories skipped:    %d\n' "$directories_skipped"
+    printf '  Directory errors:       %d\n' "$directory_errors"
+    if [[ -n "$BACKUP_DIR" ]]; then printf '  Backup location:        %s\n' "$BACKUP_DIR"; fi
+    if [[ -n "$LOG_FILE" ]]; then printf '  Log file:               %s\n' "$LOG_FILE"; fi
     if (( total_errors > 0 )); then
-        printf '\n'
-        log_message "${WARN} Uninstallation completed with errors."
+        error "Uninstallation completed with errors."
         return 1
     fi
-
-    printf '\n'
-    log_message "${OK} All selected removal operations completed."
-
-    printf '\n'
-    printf '%s Selected components have been processed.\n' "$INFO"
-    printf '%s Review remaining packages before considering orphan cleanup.\n' "$NOTE"
-    printf '%s A reboot may be required after removing system components.\n' "$NOTE"
-
-    return 0
+    if [[ "$DRY_RUN" == true ]]; then
+        success "Dry-run completed. No changes were made."
+    else
+        success "Selected operations completed."
+    fi
 }
 
-# ============================================================
-# Main
-# ============================================================
-
 main() {
-    local confirmation_status
+    local rc
+    parse_arguments "$@" || return $?
+    check_environment || return 1
 
-    if (( $# > 0 )); then
-        case "$1" in
-            -h|--help)
-                if (( $# > 1 )); then
-                    printf 'Error: --help does not accept additional arguments.\n' >&2
-                    return 2
-                fi
-
-                show_help
-                return 0
-                ;;
-            *)
-                printf 'Error: Unknown argument: %s\n' "$1" >&2
-                printf 'Use --help for usage information.\n' >&2
-                return 2
-                ;;
-        esac
+    if [[ "$DRY_RUN" == false ]]; then
+        initialize_logging || return 1
+    else
+        info "Dry-run enabled: no log, backup, or system changes will be created."
     fi
 
-    check_bash_version || return 1
-    initialize_colors
+    if [[ "$INTERACTIVE_SELECTION" == true ]]; then
+        interactive_select || {
+            rc=$?
+            (( rc == 2 )) && { info "No changes made."; return 0; }
+            return 1
+        }
+    fi
 
-    check_environment || return 1
-    initialize_logging || return 1
-
-    print_banner
-
-    log_message "Checking uninstaller dependencies."
-
-    if ! whiptail --title "Arch-Hyprland Uninstaller" --yesno \
-        "This uninstaller allows you to selectively remove packages and configuration directories.\n\nPackage removal uses pacman -Rns.\n\nOnly the configuration directories you select under ~/.config will be removed.\n\nSystem-wide components may depend on some of these packages.\n\nDo you want to continue?" \
-        18 80; then
-
-        log_message "${INFO} Uninstallation cancelled."
+    if ((${#SELECTED_PACKAGES[@]} == 0 && ${#SELECTED_DIRECTORIES[@]} == 0)); then
+        info "No packages or configuration directories selected."
         return 0
     fi
 
-    select_packages || return 1
-    select_directories || return 1
-
-    if confirm_selections; then
-        confirmation_status=0
-    else
-        confirmation_status=$?
+    if ((${#SELECTED_PACKAGES[@]})); then
+        collect_installed_targets
+        plan_package_removal || return 1
     fi
 
-    case "$confirmation_status" in
-        0)
-            ;;
-        1|255)
-            log_message "${INFO} Final confirmation declined. No removal performed."
-            return 0
-            ;;
-        2)
-            log_message "${INFO} No removal operations selected."
-            return 0
-            ;;
-        *)
-            log_message "${ERROR} Final confirmation dialog failed."
-            return 1
-            ;;
-    esac
+    show_plan
+    if ! confirm_plan; then
+        info "Confirmation declined. No changes made."
+        return 0
+    fi
 
-    validate_sudo || return 1
+    if [[ "$DRY_RUN" == false && ${#INSTALLED_TARGETS[@]} -gt 0 ]]; then
+        sudo -v || { error "Sudo authentication failed."; return 1; }
+    fi
 
-    printf '\n'
-    log_message "${INFO} Starting package removal."
-
+    prepare_backup_directory || return 1
     remove_packages
-
-    if ((${#SELECTED_DIRECTORIES[@]} > 0)); then
-        printf '\n'
-        log_message "${INFO} Starting configuration directory removal."
-
-        remove_directories || true
-    fi
-
+    remove_directories
     show_summary
 }
 
