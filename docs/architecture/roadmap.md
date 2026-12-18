@@ -1,1038 +1,941 @@
-HETFS Arch-Hyprland Implementation Roadmap
+HETFS Arch-Hyprland Roadmap
 
-Repository: "hetfs/Arch-hyprland" (https://github.com/hetfs/Arch-hyprland)
-Version: 1.2
+Version: 1.3
 Status: Proposed
-Scope: Installer architecture, safety, reliability, maintainability, testing, uninstallation, and documentation.
+Project: HETFS Arch-Hyprland
+Repository: "hetfs/Arch-hyprland" (https://github.com/hetfs/Arch-hyprland)
 
 ---
 
-1. Project objective
+1. Project Objective
 
-Improve HETFS Arch-Hyprland into a reliable, maintainable, and testable modular installer for configuring an existing Arch Linux installation with the Hyprland desktop environment.
+HETFS Arch-Hyprland is a modular installer for configuring an existing Arch Linux installation with the Hyprland desktop environment.
 
-The project must provide predictable installation behavior, validate configuration before making system changes, preserve existing user state, and provide a clear recovery path when an operation fails.
+The project aims to provide a predictable, maintainable, and safe installation process while preserving existing system configuration and user data.
 
-The installer must not claim to provide full system rollback or install Arch Linux itself.
+The roadmap defines the engineering work required to improve:
 
-2. Engineering principles
+- Installation reliability and failure handling.
+- Preset integrity and feature selection.
+- Hardware and display-manager compatibility.
+- Installation ownership and uninstallation.
+- Automated testing and continuous integration.
+- Documentation and recovery procedures.
+- Release quality and maintainability.
 
-1. Preserve the architecture. Improve existing modules and shared infrastructure rather than introducing unnecessary frameworks or replacing working components.
-2. Fail safely. Validate inputs and dependencies before performing destructive or irreversible operations.
-3. Trace installation state. Record what the installer changes and distinguish installer-owned resources from pre-existing user resources.
-4. Verify before documenting. Documentation must describe implemented and tested behavior.
-5. Do not ship broken artifacts. Every shipped preset must resolve to valid, implemented features.
-6. Keep operations explicit. Privileged, destructive, and system-level changes must have clear ownership and predictable behavior.
-7. Preserve user state. Never assume that a pre-existing package, configuration file, service, or directory belongs to this installer.
+The installer configures an existing Arch Linux installation. It does not install Arch Linux itself.
 
----
+2. Current Project Baseline
 
-3. Implementation milestones
+The following table records the implementation state identified during the project review. These findings must be revalidated before implementation because repository changes may occur independently of this roadmap.
 
-M0 — Repository baseline and architecture audit
+Area| Current state| Engineering implication
+Default preset| Available and usable| Preserve its existing behavior.
+Minimal preset| Enables "dots", but the corresponding module is missing| Preset is not currently fully usable.
+Gaming preset| Enables "dots", but the corresponding module is missing| Preset is not currently fully usable.
+Dotfiles installer| "install-scripts/dotfiles-main.sh" is missing| Resolve the missing feature before declaring affected presets usable.
+Quickshell| Installer module exists| Preserve and validate its integration.
+AGS| Installer module exists| Preserve and validate its integration.
+Privilege checks| Main installer calls "check_sudo()" and "sudo -v" early| Preserve the existing preflight behavior.
+Bootstrap| Can install Git, clone the repository, and update a clean checkout| Document its side effects accurately.
+Main installer CLI| Help and preset selection are implemented| Verify additional options before documenting them.
+Main installer dry-run| No verified implementation| Do not advertise "install.sh --dry-run" as available.
+Logging| Session logs use restrictive file permissions ("0600"); old logs receive best-effort cleanup| Improve lifecycle handling without claiming deterministic rotation.
+Uninstaller| Uses explicit package and directory allowlists| Manifest-backed ownership remains future work.
+Uninstaller dry-run| Available| Preserve and expand its verification coverage.
+GitHub Actions| No verified workflow directory| CI implementation remains planned.
+Documentation| Documentation plan and roadmap exist under "docs/architecture/"| Establish the documentation foundation and canonical paths.
 
-Objective: Establish the actual repository state before modifying implementation.
+2.1 Preset Availability
 
-Tasks
+Preset configuration is data-only. Preset files use "KEY=ON|OFF" entries and must never be executed or sourced as shell scripts.
 
-- [ ] Inspect the repository's top-level structure.
-- [ ] Inventory all maintained shell scripts.
-- [ ] Inventory all presets and their feature selections.
-- [ ] Map every preset feature to its implementation module.
-- [ ] Identify shared functions and libraries.
-- [ ] Document installer execution order.
-- [ ] Inspect package installation and removal logic.
-- [ ] Inspect service management and display-manager handling.
-- [ ] Inspect backup, logging, and error-handling mechanisms.
-- [ ] Inspect existing dry-run support.
-- [ ] Inspect GitHub Actions workflows.
-- [ ] Identify unused or obsolete directories.
-- [ ] Identify missing modules and broken feature references.
-- [ ] Confirm whether "install-scripts/dotfiles-main.sh" exists or whether an equivalent implementation can be integrated.
+The current default preset is usable.
 
-Deliverables
+The minimal and gaming presets require remediation because they enable the "dots" feature while its corresponding installer module is absent.
 
-- Repository inventory.
-- Feature-to-module mapping.
-- Installer execution flow.
-- Existing safety-mechanism inventory.
-- Confirmed defect list.
-- Baseline implementation notes.
+The project must resolve this inconsistency before declaring those presets supported.
 
-Acceptance criteria
+Two acceptable approaches are:
 
-- Every shipped preset has been inspected.
-- Every enabled feature has an identified implementation or a documented defect.
-- No implementation decision depends on an unverified assumption.
-- Existing working behavior is documented before modification.
+1. Implement and integrate the intended dotfiles installer after defining its ownership and recovery behavior.
+2. Disable "dots" in the affected presets until the implementation is available.
 
----
+Do not silently remove unrelated feature selections or change preset behavior without documenting the decision.
 
-M0.5a — CI bootstrap and baseline validation
+3. Engineering Principles
 
-Objective: Establish automated checks before fixing the known preset defects.
+All implementation work must follow these principles.
 
-This milestone introduces the minimum validation infrastructure. It does not require the final parser architecture to be complete.
+3.1 Preserve Existing Architecture
 
-Tasks
+- Retain the modular installer structure.
+- Keep feature-specific behavior in the appropriate installer modules.
+- Avoid unnecessary file and directory reorganizations.
+- Preserve established naming conventions unless a documented improvement requires a change.
 
-- [ ] Add ".github/workflows/validate.yml".
-- [ ] Run "bash -n" against maintained shell scripts.
-- [ ] Run ShellCheck against the explicitly maintained Bash script scope.
-- [ ] Add an initial preset validation script.
-- [ ] Validate preset syntax and feature names.
-- [ ] Resolve enabled preset features against the current module mapping.
-- [ ] Detect missing implementation modules.
-- [ ] Add basic preset fixtures for malformed and valid configurations.
-- [ ] Add "CONTRIBUTING.md" with local validation instructions.
-- [ ] Use minimum required GitHub Actions permissions.
-- [ ] Pin third-party GitHub Actions to reviewed commit SHAs.
+3.2 Fail Safely
 
-Initial validation scope
+- Validate inputs before performing privileged operations.
+- Stop when required dependencies or system conditions are unavailable.
+- Avoid continuing after a critical installation failure.
+- Provide actionable error messages.
+- Never report success when verification has failed.
 
-The initial validator must detect:
+3.3 Preserve User State
 
-- Invalid preset assignments.
-- Unsupported feature keys.
-- Duplicate feature keys.
-- Invalid feature values.
-- Enabled features without implementation modules.
+- Do not overwrite unrelated user configuration.
+- Make destructive operations explicit.
+- Preserve recoverable configuration before modifying it.
+- Never remove packages or files without a documented ownership basis.
 
-The validator should report the preset filename, feature key, and reason for failure.
+3.4 Maintain Clear Ownership
 
-CI baseline policy
+Every managed resource must have a defined owner.
 
-The initial workflow may demonstrate an existing repository defect by failing on the affected preset.
+The project must distinguish between:
 
-However:
+- Resources installed and managed by HETFS Arch-Hyprland.
+- Resources installed by the operating system.
+- Resources installed by other applications.
+- User-created configuration.
+- Resources whose ownership cannot be established.
 
-- Do not configure a failing check as a required branch-protection check.
-- Do not require branch protection before the baseline is green.
-- Do not treat the initial failing workflow as a release-ready state.
-- Enable required status checks only after remediation and successful validation.
+Uncertain ownership must not be treated as project ownership.
 
-Deliverables
+3.5 Keep Presets Data-Only
 
-- "validate.yml".
-- Initial preset validator.
-- Preset validation fixtures.
-- "CONTRIBUTING.md".
+- Accept only documented configuration keys.
+- Validate values against the supported format.
+- Reject malformed and unknown entries according to the documented policy.
+- Never use "source", "eval", or equivalent execution mechanisms to load preset data.
 
-Acceptance criteria
+3.6 Verify Before Documenting
 
-- CI detects the known missing-module reference.
-- CI detects malformed preset files.
-- CI produces actionable error messages.
-- The workflow does not silently ignore invalid features.
+Documentation must describe implemented behavior, not intended behavior.
 
----
+Distinguish clearly between:
 
-M0.5b — Preset baseline remediation
+- Implemented functionality.
+- Partially implemented functionality.
+- Planned functionality.
+- Unsupported functionality.
 
-Objective: Restore consistency between shipped presets and implemented modules.
+3.7 Test Continuously
 
-Known issue
+Each milestone must include appropriate validation before the next dependent milestone begins.
 
-The current repository audit identified a missing "install-scripts/dotfiles-main.sh" implementation while some presets enable "dots=ON".
+Testing should cover normal operation, failure paths, invalid input, repeated execution, and recovery where applicable.
 
-This makes those preset selections invalid unless an equivalent implementation exists and can be integrated.
+3.8 Avoid Unsupported Guarantees
 
-Resolution
+Do not claim that an operation is:
 
-Choose one of the following approaches:
+- Fully reversible.
+- Transactional.
+- Idempotent.
+- Safe for every hardware configuration.
+- Compatible with every Arch Linux installation.
 
-Option A — Implement the feature
+Such claims require implementation evidence and appropriate tests.
 
-Use this approach only if a genuine dotfiles implementation exists or can be integrated without introducing placeholder functionality.
+4. Development Milestones
 
-Requirements:
+M0 — Repository Baseline and Architecture Audit
 
-- Define the module's responsibility.
-- Preserve the existing installer architecture.
-- Validate dependencies.
-- Ensure safe handling of existing dotfiles.
-- Add tests.
-- Map the feature to the correct module.
+Objective: Establish a verified understanding of the repository before changing implementation behavior.
 
-Option B — Disable the unavailable feature
+Tasks:
 
-If no implementation exists:
+- Review the complete repository structure.
+- Identify installer entry points and module dependencies.
+- Review all preset files.
+- Map preset keys to their corresponding installer modules.
+- Identify missing modules and broken references.
+- Review package installation and synchronization behavior.
+- Review privilege escalation and preflight checks.
+- Review logging, locking, and cleanup behavior.
+- Review the uninstaller and its resource allowlists.
+- Identify existing tests and validation scripts.
+- Verify current documentation against implementation.
+- Record implementation gaps and architectural risks.
 
-- [ ] Set "dots=OFF" in "presets/minimal.conf".
-- [ ] Set "dots=OFF" in "presets/gaming.conf".
-- [ ] Preserve all unrelated feature selections.
-- [ ] Update preset descriptions.
-- [ ] Update README feature descriptions.
-- [ ] Ensure the validator reports no missing enabled modules.
+Acceptance criteria:
 
-Do not add an empty placeholder module merely to make validation pass.
+- Repository structure is documented.
+- Installer execution flow is understood.
+- Preset-to-module mapping is verified.
+- Missing dependencies are recorded.
+- Existing behavior is distinguished from planned behavior.
+- No implementation changes are made without an identified requirement.
 
-Additional tasks
+M0.5a — CI Bootstrap and Baseline Validation
 
-- [ ] Expand preset fixtures.
-- [ ] Validate every shipped preset.
-- [ ] Test duplicate keys.
-- [ ] Test unknown keys.
-- [ ] Test unsupported values.
-- [ ] Test enabled features with missing modules.
-- [ ] Confirm the installer and CI use the same validation implementation.
+Objective: Establish the initial automated validation environment.
 
-Acceptance criteria
+Tasks:
 
-- Every shipped preset passes validation.
-- No enabled feature points to a missing module.
-- Existing unrelated preset selections remain unchanged.
-- CI is green.
-- Required branch-protection checks can now be configured.
+- Introduce GitHub Actions workflows.
+- Define the supported Bash version and shell validation scope.
+- Add ShellCheck for applicable scripts.
+- Add syntax validation using "bash -n".
+- Validate preset formatting and supported keys.
+- Check references to installer modules.
+- Validate repository documentation formatting.
+- Introduce markdownlint-cli2.
+- Introduce Vale where appropriate.
+- Define a consistent local validation procedure.
+- Document how contributors run checks before submitting changes.
 
----
+Acceptance criteria:
 
-M1 — Preset integrity and configuration loading
+- CI workflows execute on pull requests.
+- Shell syntax validation passes for supported scripts.
+- Preset validation detects malformed configuration.
+- Missing module references are detected.
+- Documentation checks run consistently.
+- Local validation instructions are available.
+- CI permissions follow the principle of least privilege.
+- Third-party GitHub Actions are pinned to reviewed commit SHAs.
 
-Objective: Establish one reliable configuration-loading path for the installer and CI.
+Do not require a new status check through branch protection until the workflow is stable and consistently passing.
 
-Tasks
+M0.5b — Preset Baseline Remediation
 
-- [ ] Consolidate preset parsing into a shared implementation.
-- [ ] Remove duplicated parsing logic where possible.
-- [ ] Keep presets as data-only "KEY=ON|OFF" files.
-- [ ] Never source or evaluate preset files.
-- [ ] Validate the complete preset before applying any setting.
-- [ ] Reject malformed assignments.
-- [ ] Reject duplicate keys.
-- [ ] Reject unknown feature keys.
-- [ ] Reject unsupported values.
-- [ ] Reject enabled features without implementation modules.
-- [ ] Reject unreadable or missing preset files.
-- [ ] Provide actionable validation errors.
-- [ ] Ensure invalid presets cannot partially modify installer state.
-- [ ] Preserve compatibility with the project's declared minimum Bash version.
+Objective: Ensure every published preset references available and supported features.
 
-Transactional configuration loading
+Tasks:
 
-Preset loading must follow this sequence:
+- Audit every preset key.
+- Confirm that each enabled feature has an implementation.
+- Verify module paths and executable permissions.
+- Identify duplicate or conflicting feature selections.
+- Resolve the missing "dots" implementation in minimal and gaming presets.
+- Validate preset parsing without executing preset files.
+- Add automated preset-to-module consistency checks.
 
-1. Read the complete file.
-2. Parse assignments.
-3. Validate syntax.
-4. Validate feature names.
-5. Validate feature values.
-6. Resolve enabled features to implementation modules.
-7. Commit the validated configuration to installer state.
+Implementation decision:
 
-If validation fails, no partial configuration should be applied.
+Choose one of the following approaches for the missing "dots" feature:
 
-Deliverables
+1. Implement the intended dotfiles module and its integration.
+2. Disable "dots" in minimal and gaming presets until the module is ready.
 
-- Shared preset parser.
-- Preset validation tests.
-- Updated installer integration.
-- Updated preset documentation.
+Preserve unrelated preset selections.
 
-Acceptance criteria
+Acceptance criteria:
 
-- The installer and CI use the same parser.
-- No preset file is sourced or evaluated.
+- Every enabled feature maps to an available installer module.
+- All published presets pass validation.
+- Invalid preset values are rejected.
+- No preset is executed as shell code.
+- Preset behavior is documented accurately.
+
+M1 — Preset Integrity and Configuration Loading
+
+Objective: Make preset handling deterministic, validated, and maintainable.
+
+Tasks:
+
+- Define the supported preset schema.
+- Define required and optional configuration keys.
+- Validate configuration values.
+- Reject malformed entries.
+- Handle missing preset files explicitly.
+- Define behavior for duplicate keys.
+- Define behavior for unknown keys.
+- Ensure preset selection cannot execute arbitrary shell commands.
+- Keep default behavior predictable.
+- Add tests for valid and invalid preset files.
+
+Acceptance criteria:
+
+- Presets follow a documented schema.
 - Invalid configuration is rejected before installation begins.
-- All shipped presets pass validation.
+- Duplicate and unknown key handling is deterministic.
+- Preset parsing is independent of shell execution.
+- Existing valid preset behavior is preserved unless intentionally changed.
 
----
+M2 — Installer Safety and Failure Handling
 
-M2 — Installer safety and failure handling
+Objective: Improve installation safety, preflight validation, error handling, and operational recovery.
 
-Objective: Make installation operations predictable, recoverable, and safe.
+2.1 Preflight Validation
 
-2.1 Preflight validation
+Tasks:
 
-- [ ] Validate the operating system.
-- [ ] Validate the required Bash version.
-- [ ] Validate required commands.
-- [ ] Validate package-manager availability.
-- [ ] Preserve the existing "check_sudo()" and "sudo -v" preflight.
-- [ ] Validate network availability where required.
-- [ ] Validate required filesystem paths.
-- [ ] Detect conflicting conditions before installation.
-- [ ] Display a clear preflight summary.
+- Verify the operating system.
+- Verify the expected Arch Linux environment.
+- Validate required commands.
+- Verify privilege availability.
+- Check network availability where required.
+- Validate selected preset configuration.
+- Check required installer modules.
+- Detect unsupported or conflicting system conditions.
+- Report all actionable preflight failures before installation.
 
-Do not duplicate existing preflight checks inside modules without a specific reason.
+Preserve the existing early privilege checks.
 
-2.2 Package database policy
+2.2 Package Management Policy
 
-The installer must avoid partial upgrades.
+Tasks:
 
-Requirements:
+- Review package installation commands.
+- Avoid unsafe partial-upgrade workflows.
+- Avoid "pacman -Sy" followed by isolated package installation.
+- Define when a full system upgrade is required.
+- Validate package names before installation.
+- Report package installation failures accurately.
+- Document AUR package installation boundaries.
 
-- Never use "pacman -Sy" followed by isolated package installation as a normal installation strategy.
-- Prefer a full system upgrade where the project explicitly requires one and the user has approved the operation.
-- Do not introduce automatic "pacman -Syu" behavior without an explicit project decision.
-- Detect missing or unusable package databases.
-- Check relevant synchronization database timestamps.
-- Report potentially stale package metadata.
-- Explain the recommended corrective action.
+The project must not imply that every package installation is risk-free.
 
-A fixed seven-day timestamp threshold may be used as a warning heuristic, not as proof that a database is valid or invalid.
+2.3 Logging and Locking
 
-Database freshness must not be treated as a substitute for package-manager validation.
+Tasks:
 
-2.3 Error handling
+- Preserve session-based logging.
+- Preserve restrictive log file permissions.
+- Validate concurrent installer protection.
+- Improve log cleanup behavior.
+- Define retention policy.
+- Consider deterministic log rotation.
+- Ensure logging failures do not silently conceal installation failures.
 
-- [ ] Ensure critical command failures propagate.
-- [ ] Avoid silently ignoring failed package installations.
-- [ ] Use consistent exit codes.
-- [ ] Include the failed operation in error messages.
-- [ ] Preserve useful diagnostic output.
-- [ ] Ensure cleanup handlers do not hide the original failure.
-- [ ] Record failures in installer logs.
+Current log cleanup is best-effort. Deterministic rotation remains a planned improvement.
 
-2.4 Backup and recovery primitives
+2.4 Backup and Recovery Primitives
 
-Introduce reusable backup and recovery helpers.
+Tasks:
 
-Requirements:
+- Define which configuration files and directories may be modified.
+- Identify resources requiring backup.
+- Validate backup destinations.
+- Preserve existing user configuration.
+- Define recovery behavior when a modification fails.
+- Avoid deleting backups automatically.
+- Report incomplete recovery operations.
 
-- Detect existing files before modification.
-- Preserve original file contents and relevant metadata where supported.
-- Avoid overwriting existing backups.
-- Validate backup paths.
-- Report backup failures.
-- Support restoration of installer-managed changes.
-- Avoid claiming complete rollback when only selected files can be restored.
+2.5 Dry-Run Contract
 
-Broad automatic rollback must wait until the installation manifest can reliably identify installer-owned changes.
+Define a formal dry-run contract before implementing or advertising a main-installer dry-run option.
 
-2.5 Dry-run contract
+A dry-run must not perform persistent system modifications.
 
-Provide a documented dry-run behavior.
-
-A dry-run must not:
+It must not:
 
 - Install or remove packages.
 - Enable, disable, start, or stop services.
-- Modify user configuration.
-- Modify system configuration.
-- Change bootloader configuration.
+- Modify user or system configuration.
+- Create persistent installation directories.
 - Rebuild initramfs.
-- Change kernel parameters.
-- Create persistent installation state.
-- Write an installation manifest.
+- Modify bootloader configuration.
+- Write installation manifests.
+- Perform destructive cleanup.
 
-Temporary diagnostic output may be permitted if clearly documented.
+Temporary diagnostic output may be permitted if explicitly documented.
 
-Dry-run output must identify the operations that would have been performed.
+Testing must verify actual behavior using isolated environments, command wrappers, or system-call tracing where appropriate. Merely checking a few directories is insufficient.
 
-2.6 Top-level CLI
-
-Introduce or complete:
-
-./install.sh --help
-./install.sh --dry-run
-./install.sh --preset presets/default.conf
-./install.sh --verbose
-
-Requirements:
-
-- Validate arguments before installation.
-- Reject conflicting options.
-- Reject missing option values.
-- Display usage for invalid arguments.
-- Preserve existing default behavior unless explicitly changed.
-
-Acceptance criteria
-
-- Preflight runs before system modifications.
-- Critical failures propagate.
-- Dry-run respects its side-effect contract.
-- Package-management operations do not introduce partial upgrades.
-- Backup failures are visible.
-- Existing working installer behavior remains intact.
-
----
-
-M3 — Hardware, display-manager, and service reliability
-
-Objective: Improve hardware detection and service handling without making unsupported compatibility claims.
-
-3.1 NVIDIA support
-
-Separate the following checks:
-
-1. GPU compatibility.
-2. Driver package availability.
-3. Kernel module build availability.
-4. Kernel module loading.
-5. Graphical-session operation.
-
-Do not treat successful package installation as proof that the NVIDIA driver is operational.
+2.6 CLI Consistency
 
 Tasks:
 
-- [ ] Document the supported NVIDIA driver families.
-- [ ] Identify the relevant GPU compatibility boundaries.
-- [ ] Distinguish proprietary and open kernel-module packages.
-- [ ] Check installed kernels.
-- [ ] Check required kernel headers.
-- [ ] Check module availability for installed kernels.
-- [ ] Provide clear failure messages.
-- [ ] Document recovery steps.
-- [ ] Record the source and review date of compatibility guidance.
+- Document supported command-line options.
+- Validate option combinations.
+- Provide consistent help output.
+- Return meaningful exit codes.
+- Reject unsupported arguments.
+- Ensure command-line behavior matches documentation.
 
-Maintain the support matrix against authoritative upstream documentation. Do not hardcode compatibility claims without a maintenance strategy.
+Acceptance criteria:
 
-3.2 Nouveau handling
+- Preflight checks prevent avoidable partial installations.
+- Package operations follow the documented synchronization policy.
+- Logging and locking behavior is tested.
+- Configuration changes have defined recovery behavior.
+- Dry-run behavior has a documented and testable contract before release.
+- CLI documentation reflects actual implementation.
 
-Preserve the existing safeguards in "nvidia_nouveau.sh".
+M3 — Hardware, Display Manager, and Service Reliability
+
+Objective: Improve compatibility checks and installation reliability for hardware-dependent and service-related features.
+
+3.1 NVIDIA Compatibility
 
 Tasks:
 
-- [ ] Preserve the NVIDIA replacement-driver availability guard.
-- [ ] Keep "--force" as an explicit override.
-- [ ] Explain the risks of bypassing the guard.
-- [ ] Preserve managed configuration ownership.
-- [ ] Validate the generated blacklist configuration.
-- [ ] Regenerate initramfs using the detected supported tooling.
-- [ ] Report initramfs failures.
-- [ ] Document recovery using the actual previous configuration and installed driver state.
+- Document supported NVIDIA driver options.
+- Validate GPU compatibility requirements.
+- Distinguish GPU support from package availability.
+- Distinguish package installation from kernel module build success.
+- Distinguish module build success from successful module loading.
+- Validate installed kernel configurations.
+- Verify required NVIDIA modules where applicable.
+- Document recovery procedures.
 
-Recovery must restore the installer-managed blacklist configuration and regenerate initramfs as required.
+Do not treat "modinfo" success as proof that the NVIDIA driver has loaded successfully after reboot.
 
-Do not assume a universal NVIDIA package-removal command.
+Compatibility claims must be supported by authoritative upstream documentation.
 
-3.3 Display-manager handling
+3.2 Nouveau Handling
 
-Improve display-manager detection.
+Tasks:
 
-Check:
+- Preserve existing NVIDIA availability checks.
+- Validate the target configuration before modifying it.
+- Avoid editing shared configuration files unnecessarily.
+- Keep HETFS-managed configuration isolated.
+- Validate initramfs tooling before rebuilding.
+- Define recovery for failed configuration changes.
+- Verify generated initramfs output where practical.
 
-- Installed display-manager packages.
-- Known display-manager service units.
-- Active services.
-- Enabled services.
-- "display-manager.service" aliases.
-- The currently selected display-manager implementation where available.
+The existing Nouveau module writes a dedicated configuration file and checks NVIDIA module availability across installed kernels before blacklisting Nouveau.
 
-The parent installer remains responsible for display-manager conflict policy.
+Preserve this safety behavior.
 
-Individual modules must not independently disable or replace another display manager unless explicitly required by the parent workflow.
+3.3 SDDM and Display Manager Handling
 
-3.4 SDDM
+Tasks:
 
-- [ ] Preserve the current SDDM installation flow.
-- [ ] Detect conflicting active and enabled display managers.
-- [ ] Validate required Qt dependencies.
-- [ ] Validate service enablement.
-- [ ] Avoid starting SDDM during installation unless explicitly required.
-- [ ] Provide clear failure messages.
-- [ ] Preserve parent-owned conflict handling.
+- Improve display-manager detection.
+- Identify installed, enabled, and active display-manager services.
+- Detect known display-manager conflicts.
+- Preserve parent-installer ownership of conflict handling.
+- Validate SDDM dependencies.
+- Verify service enablement.
+- Document reboot requirements and recovery.
 
-3.5 Zsh
+Detection must not rely exclusively on an active "display-manager.service" symlink or unit.
 
-Preserve the non-destructive default behavior.
+3.4 Service Reliability
 
-- [ ] Keep automatic login-shell replacement disabled by default.
-- [ ] Require an explicit option to change the login shell.
-- [ ] Validate the requested shell.
-- [ ] Verify the shell exists in "/etc/shells".
-- [ ] Explain that installing Zsh does not automatically make it the login shell.
-- [ ] Provide the appropriate explicit command or installer option for users who want the change.
+Tasks:
 
-3.6 Idempotency
+- Review service installation and enablement behavior.
+- Verify service states after configuration.
+- Avoid unexpected service starts.
+- Preserve user-selected service configuration.
+- Ensure repeated execution does not produce unnecessary changes.
+- Provide useful failure diagnostics.
 
-- [ ] Repeated execution must not duplicate configuration.
-- [ ] Existing user configuration must be preserved according to ownership policy.
-- [ ] Service operations must account for existing state.
-- [ ] Modules must not claim success when required operations fail.
+3.5 Shell Configuration
 
-Acceptance criteria
+Tasks:
 
-- Hardware checks distinguish package availability from runtime operation.
-- Nouveau handling preserves recovery information.
-- Display-manager conflicts are detected before changes.
-- Zsh does not replace the login shell without explicit user intent.
-- Repeated module execution does not introduce duplicate configuration.
+- Preserve Zsh installation behavior.
+- Keep default-shell changes opt-in.
+- Verify the current default shell before changing it.
+- Ensure the installer does not silently change the user's login shell.
 
----
+The current Zsh installer defaults to "SET_DEFAULT_SHELL=false". Preserve that behavior.
 
-M4 — Installation manifest and safe uninstallation
+Acceptance criteria:
 
-Objective: Track installer-owned resources and provide a reliable uninstaller.
+- Hardware checks are explicit and testable.
+- NVIDIA and Nouveau handling has documented recovery procedures.
+- Display-manager conflicts are detected reliably.
+- Service behavior is verified.
+- User login-shell settings remain unchanged unless explicitly requested.
 
-4.1 Manifest location
+M4 — Installation Manifest and Safe Uninstallation
 
-Use:
+Objective: Introduce reliable installation ownership tracking and improve uninstallation safety.
 
-/var/lib/hetfs-arch-hyprland/
+The current uninstaller uses explicit package and directory allowlists. It is not manifest-backed.
 
-Suggested structure:
+Manifest support must be designed before changing uninstaller ownership behavior.
 
-/var/lib/hetfs-arch-hyprland/
-├── manifest.json
-├── backups/
-├── logs/
-└── state/
+4.1 Manifest Location and Structure
 
-Permissions:
+Proposed system-wide location:
 
-- State directory: "0700".
-- Manifest and sensitive state files: "0600".
-- Backup files: restrictive permissions appropriate to their contents.
+"/var/lib/hetfs-arch-hyprland/"
 
-The installer must validate directory ownership and permissions before trusting stored state.
+Define a versioned manifest schema.
 
-4.2 Manifest schema
+The manifest should record:
 
-Include:
+- Schema version.
+- Installation identifier.
+- Transaction identifier.
+- Installation timestamp.
+- Selected preset.
+- Enabled features.
+- Installed packages.
+- Managed configuration resources.
+- Created directories.
+- Service changes.
+- Backup references.
+- Installation status.
+- Verification results.
 
-- [ ] Schema version.
-- [ ] Installer version.
-- [ ] Transaction ID.
-- [ ] Installation timestamp.
-- [ ] Transaction status.
-- [ ] Selected preset.
-- [ ] Enabled features.
-- [ ] Package transaction information.
-- [ ] Installer-created configuration files.
-- [ ] Modified pre-existing configuration files.
-- [ ] Original file state.
-- [ ] Backup paths and checksums.
-- [ ] Created directories and symlinks.
-- [ ] Service state before and after installation.
-- [ ] AUR helper provenance and revision where available.
-- [ ] Installation logs.
-- [ ] Recovery metadata.
+Do not record secrets, tokens, private keys, or unrelated user data.
 
-Never store credentials, tokens, passwords, or private keys in the manifest.
+4.2 Transaction Lifecycle
 
-4.3 Transaction lifecycle
+Define explicit transaction states:
 
-Support explicit transaction states:
+- Started.
+- In progress.
+- Completed.
+- Failed.
+- Recovery required.
 
-in_progress
-completed
-failed
-recovery_required
-uninstall_in_progress
-uninstalled
+Tasks:
 
-Requirements:
+- Generate unique transaction identifiers.
+- Validate manifest structure.
+- Write manifests atomically where supported.
+- Preserve previous valid manifest state.
+- Handle interrupted installations.
+- Detect incomplete transactions.
+- Provide recovery diagnostics.
+- Define schema migration behavior.
 
-- Write manifest updates atomically.
-- Validate the manifest schema before reading it.
-- Use transaction identifiers.
-- Preserve previous valid state until a new state is committed.
-- Detect interrupted transactions.
-- Provide a recovery path for incomplete operations.
-- Reject corrupted or unsupported manifest versions safely.
+A manifest must not be treated as trustworthy merely because it exists.
 
-A manifest must not be treated as reliable merely because the file exists.
+4.3 Resource Ownership
 
-4.4 Resource ownership
+Define ownership rules for:
 
-Use the following ownership model:
+- Packages.
+- Configuration files.
+- Configuration directories.
+- Services.
+- System configuration.
+- User configuration.
 
-Resource state| Uninstaller behavior
-Created by installer| Eligible for removal after verification
-Modified by installer| Restore original state when backup is valid
-Existed before installation| Preserve
-Modified by user after installation| Warn and request confirmation
-Ownership unknown| Preserve
-Backup missing or invalid| Do not claim successful restoration
+Package ownership must not be inferred solely from package presence or a before-and-after package list.
 
-4.5 Package ownership
+Record sufficient evidence about package installation transactions and preserve uncertainty where attribution is incomplete.
 
-Package attribution must be based on installation evidence.
+Do not remove packages that may have been installed independently by the user or another application.
 
-Record:
+4.4 Uninstaller Migration
 
-- Package transaction information.
-- Packages explicitly requested by the installer.
-- Whether a package was already installed.
-- Relevant package-manager transaction results.
-- Package provenance where available.
+Tasks:
 
-Do not infer package ownership from a simple before-and-after package list alone.
+- Preserve existing allowlist protections during migration.
+- Introduce manifest validation.
+- Define behavior for missing or corrupt manifests.
+- Distinguish verified managed resources from uncertain resources.
+- Preserve existing dry-run support.
+- Preserve default configuration backups.
+- Keep destructive purge behavior explicit.
+- Validate symlinks and target paths.
+- Avoid broad recursive deletion.
+- Provide clear removal summaries.
 
-Dependencies may be shared by other software. Uninstalling a package must require sufficient evidence that its removal is safe.
+The uninstaller must retain a conservative fallback when manifest ownership cannot be established.
 
-4.6 Uninstaller
+4.5 Recovery and Rollback Boundaries
 
-Provide:
+The project must distinguish between:
 
-./uninstall.sh --help
-./uninstall.sh --dry-run
+- Configuration restoration.
+- Package removal.
+- Service restoration.
+- Display-manager recovery.
+- Initramfs recovery.
+- Bootloader recovery.
 
-Requirements:
+Do not claim complete system rollback unless every relevant operation has a verified restoration procedure.
 
-- Read and validate the manifest.
-- Show the resources considered for removal.
-- Preserve pre-existing resources.
-- Restore valid backups.
-- Detect user modifications.
-- Report symlink targets before removal.
-- Avoid deleting unknown files.
-- Handle interrupted uninstall transactions.
-- Record uninstall results.
-- Require explicit confirmation for destructive operations.
+Acceptance criteria:
 
-Acceptance criteria
+- Manifest schema is documented and versioned.
+- Manifest writes are validated and recoverable.
+- Resource ownership is evidence-based.
+- Uncertain resources are preserved.
+- Existing uninstaller safeguards remain active.
+- Destructive operations require explicit authorization.
 
-- Every managed change has traceable ownership evidence.
-- Manifest writes are atomic.
-- Corrupt manifests fail safely.
-- The uninstaller preserves resources with uncertain ownership.
-- User-modified files are not silently overwritten.
-- Interrupted installation and uninstallation can be diagnosed.
+M5 — Automated Testing and CI Expansion
 
----
+Objective: Establish a maintainable testing system covering installer behavior and critical failure paths.
 
-M5 — Automated testing and CI expansion
+5.1 Static Validation
 
-Objective: Establish comprehensive regression coverage.
+Tasks:
 
-Testing infrastructure should begin in M0.5. This milestone expands it into a complete test strategy.
+- Run Bash syntax checks.
+- Run ShellCheck.
+- Validate preset files.
+- Validate installer module references.
+- Validate executable permissions.
+- Run Markdown linting.
+- Run Vale.
+- Check links and documentation references where practical.
 
-5.1 Static validation
-
-- [ ] Bash syntax validation.
-- [ ] ShellCheck.
-- [ ] Preset validation.
-- [ ] Feature-to-module resolution.
-- [ ] CLI argument validation.
-- [ ] Documentation consistency review.
-
-Define the maintained shell-script scope explicitly. Do not blindly run ShellCheck against generated files, vendored scripts, or unrelated shell content.
-
-5.2 Unit tests
+5.2 Unit and Component Tests
 
 Test:
 
 - Preset parsing.
-- Duplicate-key detection.
-- Unknown-key detection.
-- Invalid-value detection.
-- Missing-module detection.
-- Argument parsing.
-- Manifest schema validation.
-- Manifest atomic updates.
-- Backup validation.
-- Ownership decisions.
+- Configuration validation.
+- CLI argument handling.
+- Package selection logic.
+- Feature dependency resolution.
+- Resource ownership decisions.
+- Manifest validation.
+- Exit-code behavior.
 
-5.3 Integration tests
+5.3 Integration Tests
 
 Test:
 
-- Installer preflight.
-- Module resolution.
+- Main installer execution flow.
+- Installer module integration.
+- Logging and locking.
+- Package command wrappers.
+- Service operation wrappers.
+- Backup creation.
+- Uninstaller selection.
 - Dry-run behavior.
-- Error propagation.
-- Logging.
-- Backup and restoration.
-- Manifest creation and updates.
-- Uninstaller decisions.
-- Interrupted transaction recovery.
+- Failure propagation.
 
-5.4 Dry-run regression testing
+5.4 Failure and Recovery Tests
 
-Do not test dry-run safety by checking only a few hardcoded directories.
+Test:
 
-Use isolated environments and command wrappers to detect prohibited operations.
-
-Where practical, use filesystem tracing or disposable virtual machines to verify that dry-run does not perform system modifications.
-
-5.5 Idempotency tests
-
-Run eligible modules repeatedly and verify:
-
-- No duplicated configuration.
-- No unexpected file replacement.
-- No unnecessary service changes.
-- No repeated package installation when already satisfied.
-- Stable manifest state.
-
-5.6 VM testing
-
-Use disposable Arch Linux virtual machines for integration testing.
-
-Test relevant combinations of:
-
-- Default preset.
-- Minimal preset.
-- Gaming preset.
-- NVIDIA availability.
-- Nouveau handling.
-- SDDM installation.
-- Existing display managers.
-- Existing user configuration.
-- Failed package operations.
-- Interrupted transactions.
-
-Hardware-dependent tests must be clearly distinguished from container-based tests.
-
-5.7 CI workflows
-
-Suggested workflows:
-
-.github/workflows/
-├── validate.yml
-└── test.yml
-
-"validate.yml" handles static checks and preset validation.
-
-"test.yml" handles automated tests and supported integration checks.
-
-Acceptance criteria
-
-- Every shipped preset passes CI.
-- Parser and manifest behavior have automated tests.
-- Dry-run has behavioral regression coverage.
-- Critical failure paths are tested.
-- CI does not depend on privileged host modifications.
-- VM testing is documented and reproducible.
-
----
-
-M6 — Documentation and recovery
-
-Objective: Ensure users can install, understand, troubleshoot, and recover from failures.
-
-6.1 README
-
-Update the README only after implementation and testing confirm the actual behavior.
-
-Document:
-
-- Project purpose.
-- Supported environment.
-- Requirements.
-- Installation methods.
-- Presets.
-- Feature-to-module mapping.
-- Installer options.
-- Dry-run behavior.
-- Uninstallation.
-- Known limitations.
-- Recovery guidance.
-- Contribution instructions.
-
-Preserve the existing project banner and image.
-
-Prefer manual repository review and installation as the primary documented method.
-
-If remote execution is supported, make it an explicit alternative and explain the trust implications of executing remote scripts.
-
-6.2 Recovery guide
-
-Create a dedicated recovery document.
-
-Suggested path:
-
-docs/recovery.md
-
-Cover:
-
-- Failed package installation.
-- Failed NVIDIA driver setup.
-- Nouveau blacklist recovery.
-- Initramfs regeneration.
-- Display-manager conflicts.
-- SDDM recovery.
-- Zsh login-shell recovery.
-- Configuration restoration.
-- Manifest corruption.
+- Missing dependencies.
+- Invalid presets.
+- Missing installer modules.
+- Package installation failure.
+- Network failure.
+- Permission failure.
 - Interrupted installation.
-- Interrupted uninstallation.
+- Corrupt manifest.
+- Backup failure.
+- Recovery failure.
+- Concurrent execution.
 
-Recovery instructions must inspect actual system state before recommending package removal or configuration replacement.
+5.5 Test Isolation
 
-Do not publish universal recovery commands that assume a particular driver package, kernel, or initramfs implementation.
+Tests must not modify the host operating system.
 
-6.3 Module documentation
+Use controlled fixtures, command wrappers, temporary directories, containers, or disposable virtual machines where appropriate.
 
-Document each maintained module:
+Privileged integration tests must run only in explicitly isolated environments.
 
-- Responsibility.
-- Required dependencies.
-- Accepted arguments.
-- Files modified.
-- Packages installed.
-- Services affected.
-- Safety checks.
-- Failure behavior.
-- Recovery behavior.
-- Dry-run support.
+5.6 CI Expansion
 
-6.4 Logging
+Tasks:
 
-- [ ] Document log location.
-- [ ] Document log permissions.
-- [ ] Implement deterministic rotation only if supported by the actual logging implementation.
-- [ ] Report rotation failures.
-- [ ] Avoid silently discarding diagnostic information.
+- Separate fast validation from integration testing.
+- Add test coverage for critical installer modules.
+- Validate pull requests.
+- Preserve useful test logs and failure output.
+- Introduce release validation.
+- Keep workflow permissions minimal.
 
-6.5 Contribution guidance
+Acceptance criteria:
 
-Document:
+- Critical installer paths have automated tests.
+- Failure paths are covered.
+- Tests are isolated from the developer's host system.
+- CI runs the required validation checks.
+- Release candidates pass the defined test suite.
 
-- Development environment.
-- Required tools.
-- Local validation commands.
-- Preset conventions.
-- Module conventions.
-- Testing expectations.
-- Pull-request requirements.
+M6 — Documentation and Recovery
 
-Acceptance criteria
+Objective: Establish complete, accurate, and maintainable project documentation.
 
-- Documentation matches tested behavior.
-- Every preset is accurately described.
-- Recovery instructions are state-aware.
-- Installation and uninstallation behavior is documented.
-- Contributors can reproduce the validation process.
+Documentation implementation must follow the approved specification in:
 
----
+"docs/architecture/documents.md"
 
-M7 — Release readiness
+6.1 Documentation Foundation
 
-Objective: Prepare a verified release with a clear compatibility and maintenance policy.
+Tasks:
 
-Tasks
+- Establish the canonical documentation structure.
+- Create "docs/README.md".
+- Create the architecture overview.
+- Document installer execution flow.
+- Document preset architecture.
+- Document feature dependencies.
+- Add cross-links between related documents.
+- Remove duplicate or conflicting explanations.
 
-- [ ] Review all milestone acceptance criteria.
-- [ ] Run the complete CI suite.
-- [ ] Validate all shipped presets.
-- [ ] Perform clean-install testing.
-- [ ] Perform upgrade testing where supported.
-- [ ] Perform uninstallation testing.
-- [ ] Test recovery procedures.
-- [ ] Review package ownership behavior.
-- [ ] Review manifest compatibility.
-- [ ] Review permissions and privileged operations.
-- [ ] Remove obsolete code and documentation.
-- [ ] Update release notes.
-- [ ] Apply the project's versioning policy.
-- [ ] Tag the verified release.
+Move the roadmap from:
 
-Release requirements
+"docs/architecture/roadmap.md"
 
-A release must not proceed when:
+to:
 
-- A shipped preset references a missing module.
-- CI has failing required checks.
-- Critical installation failures are silently ignored.
-- Dry-run performs prohibited operations.
-- The uninstaller cannot preserve resources with uncertain ownership.
-- Documentation describes unimplemented behavior.
-- Known critical recovery defects remain unresolved.
+"docs/roadmap.md"
 
-Acceptance criteria
+The migration must be deliberate:
 
-- All release gates pass.
-- The release is reproducible from the repository.
-- Compatibility limitations are documented.
-- Release notes identify meaningful changes.
-- The release tag points to the verified commit.
+- Preserve the approved roadmap content.
+- Update references to the old path.
+- Update navigation and cross-links.
+- Remove the old copy after the new canonical path is verified.
+- Avoid maintaining two independent roadmap documents.
 
----
+6.2 User Documentation
 
-4. Dependency and execution order
+Tasks:
 
-The milestones are ordered by implementation dependency, not as isolated projects.
+- Document system requirements.
+- Document prerequisites.
+- Document installation methods.
+- Document preset selection.
+- Document available features.
+- Document post-installation verification.
+- Document common installation failures.
+- Document uninstallation.
+- Document recovery procedures.
+
+Manual installation should remain the primary documented installation path unless the project explicitly changes that policy.
+
+Bootstrap behavior must be documented separately because it can install Git and update a clean existing checkout.
+
+6.3 Architecture and Feature Documentation
+
+Tasks:
+
+- Document installer architecture.
+- Document module responsibilities.
+- Document preset-to-module mapping.
+- Document feature dependencies.
+- Document package installation behavior.
+- Document hardware-dependent features.
+- Document service configuration.
+- Document resource ownership.
+
+6.4 Operations and Recovery Documentation
+
+Tasks:
+
+- Document logging behavior.
+- Document installer locking.
+- Document backup locations.
+- Document recovery procedures.
+- Document uninstaller behavior.
+- Document manifest structure when implemented.
+- Document known limitations.
+- Document unsupported recovery scenarios.
+
+Recovery instructions must match actual implementation and supported system tooling.
+
+6.5 Development and Maintenance Documentation
+
+Tasks:
+
+- Document contribution requirements.
+- Document local validation.
+- Document testing procedures.
+- Document coding conventions.
+- Document release procedures.
+- Document CI workflows.
+- Document maintenance responsibilities.
+
+6.6 Documentation Quality
+
+Apply the project's approved documentation standards:
+
+- Consistent Markdown formatting.
+- Descriptive headings.
+- Valid internal and external links.
+- Clear code examples.
+- Accurate command-line examples.
+- Vale validation.
+- markdownlint-cli2 validation.
+- Docusaurus-compatible Markdown structure.
+
+Acceptance criteria:
+
+- Every required document has one clear responsibility.
+- Documentation reflects verified implementation.
+- Cross-links are valid.
+- The roadmap has one canonical location.
+- Installation and recovery procedures are understandable.
+- Documentation checks pass in CI.
+
+M7 — Release Readiness
+
+Objective: Prepare a stable and verifiable release.
+
+Tasks:
+
+- Review all milestone acceptance criteria.
+- Validate all published presets.
+- Verify installer module references.
+- Run the complete test suite.
+- Validate supported Arch Linux environments.
+- Review package installation behavior.
+- Review privilege escalation.
+- Review logging and cleanup.
+- Review uninstaller safety.
+- Review documentation accuracy.
+- Verify release scripts and metadata.
+- Update the changelog.
+- Prepare release notes.
+- Tag the release.
+- Publish known limitations.
+
+Acceptance criteria:
+
+- All release-blocking defects are resolved.
+- Critical test suites pass.
+- Published presets are usable.
+- Documentation matches implementation.
+- Known limitations are documented.
+- Release artifacts and metadata are verified.
+- The release can be reproduced using documented procedures.
+
+5. Dependency and Execution Order
+
+Milestones have dependencies, but some planning and scaffolding work can proceed in parallel.
 
 Milestone| Depends on| Notes
-M0| None| Establish the baseline
-M0.5a| M0| Bootstrap validation
-M0.5b| M0.5a| Remediate broken presets
-M1| M0.5b| Consolidate and harden parsing
-M2| M0, M1| Improve installer safety
-M3| M0, M2| Improve hardware and service handling
-M4 design| M0, M2| Manifest design can begin during M2
-M4 implementation| M2, M3| Requires reliable change and recovery primitives
-M5| M0.5a onward| Testing expands throughout implementation
-M6| Verified implementation| Documentation follows actual behavior
-M7| All previous milestones| Release verification
+M0| None| Establish the verified baseline.
+M0.5a| M0| CI bootstrap and baseline checks.
+M0.5b| M0| Resolve preset and module inconsistencies.
+M1| M0.5b| Complete preset validation and loading rules.
+M2| M0, M1| Improve installer safety and operational behavior.
+M3| M2| Improve hardware and service reliability.
+M4| M2| Design and implement ownership tracking and uninstaller migration.
+M5| M0.5a, M1, M2| Expand automated testing as implementation becomes testable.
+M6| M0, M1| Documentation can progress alongside implementation, with behavior claims verified before publication.
+M7| M2, M3, M4, M5, M6| Final release validation.
 
-Testing is continuous. It must not be postponed until M5.
+5.1 Parallel Work
 
-Manifest design can begin while M2 is in progress, but full ownership-aware uninstallation depends on the backup, transaction, and service-state information established by earlier milestones.
+The following work can proceed in parallel when dependencies are satisfied:
 
----
+- CI scaffolding and preset remediation.
+- Manifest design and installer safety design.
+- Test scaffolding and documentation planning.
+- Architecture documentation and implementation review.
 
-5. Cross-cutting requirements
+Do not postpone all testing until M5. Introduce tests alongside the implementation they validate.
 
-These requirements apply across all milestones.
+6. Cross-Cutting Requirements
 
-Safety
+The following requirements apply to every milestone.
 
-- No preset sourcing or evaluation.
-- No silent destructive operations.
-- No unverified ownership assumptions.
-- No automatic login-shell replacement.
-- No automatic display-manager replacement outside parent policy.
-- No partial package upgrades.
-- No broad rollback claims.
-- No secrets in persistent installation state.
+6.1 Security
 
-Reliability
+- Minimize privileged operations.
+- Validate external input.
+- Avoid unsafe shell evaluation.
+- Preserve restrictive file permissions.
+- Avoid leaking sensitive data into logs.
+- Validate filesystem paths before destructive operations.
+- Use least-privilege CI permissions.
 
-- Explicit error handling.
-- Predictable exit codes.
-- Idempotent module behavior.
-- Atomic state updates where supported.
-- Backup validation.
-- Interrupted transaction detection.
-- Clear recovery instructions.
+6.2 Reliability
 
-Maintainability
+- Validate prerequisites before modifying the system.
+- Handle command failures explicitly.
+- Avoid silent error suppression where it hides important failures.
+- Verify important operations after execution.
+- Make repeated execution predictable.
+- Preserve recoverable state.
 
-- Reuse existing shared functions.
-- Avoid duplicated parsing and validation.
-- Keep modules focused.
-- Keep presets data-only.
-- Keep feature-to-module mapping explicit.
+6.3 Maintainability
+
+- Keep scripts modular.
 - Avoid unnecessary dependencies.
+- Use consistent naming conventions.
+- Document non-obvious behavior.
+- Keep implementation and documentation aligned.
+- Prefer small, reviewable changes.
 
-CI security
+6.4 Compatibility
 
-- Minimum GitHub Actions token permissions.
-- Pin third-party actions to reviewed commit SHAs.
-- Avoid privileged host operations in ordinary CI.
-- Keep secrets out of test logs.
-- Use disposable environments for system-level tests.
+- Validate supported Arch Linux environments.
+- Document hardware-specific limitations.
+- Avoid assuming that every system uses the same kernel, display manager, or initramfs tooling.
+- Use capability checks where practical.
+- Separate detection from configuration changes.
 
----
+6.5 Quality Gates
 
-6. Risk register
+Each pull request should include:
+
+- A clear description of the change.
+- A reference to the relevant milestone or issue.
+- Appropriate validation results.
+- Documentation updates where behavior changes.
+- Recovery considerations for system-modifying operations.
+
+7. Risk Register
 
 Risk| Impact| Mitigation
-Presets reference missing modules| Installation failure| Shared validator and CI
-Invalid preset partially applies| Inconsistent installer state| Transactional parsing
-Stale package metadata| Dependency and upgrade failures| Package database checks and clear guidance
-NVIDIA compatibility assumptions| Boot or graphical-session failure| Documented support matrix and recovery
-Nouveau blacklist remains active| NVIDIA driver unavailable| Managed configuration and recovery
-Display-manager conflict| Login failure| Active and enabled service detection
-User configuration overwritten| Data loss| Ownership checks and validated backups
-Incorrect package attribution| Unintended package removal| Transaction evidence and conservative removal
-Manifest corruption| Unsafe uninstallation| Schema validation and atomic writes
-Interrupted installation| Inconsistent system state| Transaction lifecycle and recovery
-Dry-run causes side effects| Unexpected system changes| Behavioral regression tests
-Documentation becomes stale| User confusion| Verification before documentation updates
+Missing installer modules| Presets fail or skip expected features| Validate every enabled preset feature against an available module.
+Unsafe package synchronization| Partial upgrades or inconsistent package state| Enforce the documented Arch Linux package-management policy.
+Incorrect package ownership| Uninstaller removes user-managed software| Use transaction evidence and preserve uncertain packages.
+Configuration overwrite| User settings are lost| Define ownership and backup behavior before modifying files.
+NVIDIA incompatibility| Failed graphical startup| Validate hardware, package, kernel, and module requirements separately.
+Nouveau configuration failure| Boot or graphics problems| Preserve guarded changes and document recovery.
+Display-manager conflict| Login manager fails to start| Detect installed, enabled, and active display managers.
+Interrupted installation| Incomplete system configuration| Introduce transaction tracking and recovery procedures.
+Corrupt manifest| Unsafe uninstallation decisions| Validate schema and use conservative fallback behavior.
+Inadequate dry-run testing| Unexpected system modifications| Test command execution and persistent side effects in isolated environments.
+Incomplete documentation| Users follow unsupported procedures| Verify documentation against implementation before release.
+Unstable CI enforcement| Contributors cannot merge valid changes| Introduce checks gradually and require stable passing results before enforcement.
+
+8. Explicit Non-Goals
+
+The following are not objectives of this roadmap unless separately approved:
+
+- Installing Arch Linux from scratch.
+- Replacing the Arch Linux package manager.
+- Automatically removing unrelated system packages.
+- Guaranteeing complete rollback of every system modification.
+- Supporting every NVIDIA GPU or kernel combination without validation.
+- Managing arbitrary user configuration outside defined project ownership.
+- Automatically changing the user's default shell.
+- Introducing a complex framework where shell scripts are sufficient.
+- Treating AUR packages as equivalent to official repository packages.
+- Claiming that a dry-run is safe without verifying its side effects.
+
+9. Initial Implementation Sequence
+
+The following pull-request sequence provides a controlled implementation path.
+
+PR| Scope| Expected result
+PR 1| Repository baseline and audit| Verified implementation inventory and dependency map.
+PR 2| CI bootstrap| Initial static validation and documentation checks.
+PR 3| Preset remediation| Every published preset references available modules.
+PR 4| Preset validation| Validated data-only configuration loading.
+PR 5| Installer safety| Improved preflight, logging, error handling, and recovery primitives.
+PR 6| Hardware and service reliability| Verified NVIDIA, Nouveau, SDDM, and service behavior.
+PR 7| Manifest and uninstaller| Versioned ownership tracking and conservative removal.
+PR 8| Automated testing| Expanded isolated tests and CI coverage.
+PR 9| Documentation and release| Complete documentation, recovery guidance, and release validation.
+
+The sequence is a planning guide, not permission to combine unrelated changes. Keep pull requests small enough to review and validate independently.
+
+10. Definition of Done
+
+A milestone is complete only when:
+
+1. Its implementation requirements are satisfied.
+2. Relevant tests pass.
+3. Failure paths are considered and tested where practical.
+4. Documentation is updated.
+5. Existing behavior and compatibility implications are reviewed.
+6. No unresolved release-blocking defects remain.
+7. Acceptance criteria are demonstrably satisfied.
+
+A feature is not complete merely because its installer script exists.
+
+A feature must be integrated, validated, documented, and consistent with the project's ownership and recovery policies.
+
+11. Final Engineering Principle
+
+HETFS Arch-Hyprland must install only the configuration selected by the user, preserve existing system and user resources, and remove only resources whose ownership can be established.
+
+Predictable installation. Explicit ownership. Verifiable behavior. Safe recovery.
 
 ---
 
-7. Explicit non-goals
-
-The project will not:
-
-- Install Arch Linux itself.
-- Replace the Arch Linux package manager.
-- Perform full-system snapshots or full-system rollback.
-- Automatically run "pacman -Syu" without an explicit project decision.
-- Remove packages whose ownership cannot be established.
-- Overwrite user configuration without an ownership policy.
-- Add empty placeholder modules.
-- Guarantee NVIDIA compatibility for unsupported hardware.
-- Automatically replace the user's login shell.
-- Automatically replace an existing display manager.
-- Store credentials or secrets in the installation manifest.
-
----
-
-8. First implementation sequence
-
-The first implementation cycle should remain small and verifiable.
-
-PR 1 — Repository baseline and CI bootstrap
-
-1. Complete M0.
-2. Add "validate.yml".
-3. Add the initial preset validator.
-4. Add basic validation fixtures.
-5. Add "CONTRIBUTING.md".
-6. Confirm that CI detects the missing "dots" implementation reference.
-
-PR 2 — Preset remediation
-
-1. Confirm whether a real dotfiles implementation can be integrated.
-2. If not, set "dots=OFF" in "minimal.conf" and "gaming.conf".
-3. Preserve all unrelated feature selections.
-4. Update preset descriptions.
-5. Expand validation tests.
-6. Confirm every shipped preset passes.
-
-PR 3 — Shared parser
-
-1. Consolidate preset parsing.
-2. Remove duplicated parsing logic.
-3. Implement complete validation before configuration application.
-4. Add transactional parsing tests.
-5. Verify installer and CI use the same implementation.
-
-PR 4 — Installer safety
-
-1. Review preflight.
-2. Review package-management policy.
-3. Implement the dry-run contract.
-4. Improve failure propagation.
-5. Add reusable backup and recovery primitives.
-6. Test failure paths.
-
-PR 5 — Hardware and service reliability
-
-1. Improve NVIDIA checks.
-2. Improve Nouveau recovery.
-3. Improve display-manager detection.
-4. Review SDDM behavior.
-5. Improve Zsh installation feedback.
-6. Test affected modules.
-
-PR 6 — Manifest foundation
-
-1. Define the manifest schema.
-2. Implement atomic state updates.
-3. Record transaction lifecycle.
-4. Record resource ownership evidence.
-5. Implement backup integrity checks.
-6. Test interrupted transactions.
-
-PR 7 — Uninstaller
-
-1. Implement manifest validation.
-2. Implement dry-run.
-3. Implement conservative resource removal.
-4. Implement backup restoration.
-5. Implement user-modification detection.
-6. Test interrupted uninstallation.
-
-PR 8 — Documentation and release
-
-1. Update README.
-2. Add recovery documentation.
-3. Document modules and presets.
-4. Verify contribution instructions.
-5. Complete release testing.
-6. Publish release notes.
-
----
-
-9. Definition of done
-
-The roadmap is complete when:
-
-- [ ] Every shipped preset is valid.
-- [ ] Every enabled feature resolves to an implemented module.
-- [ ] Preset parsing is shared between installer and CI.
-- [ ] Invalid configuration is rejected before installation.
-- [ ] Preflight checks run before system changes.
-- [ ] Critical failures propagate.
-- [ ] Dry-run respects its documented side-effect contract.
-- [ ] Package operations avoid partial upgrades.
-- [ ] Hardware and display-manager checks are reliable.
-- [ ] Installer-managed changes are recorded.
-- [ ] Manifest updates are atomic and validated.
-- [ ] Uninstallation respects resource ownership.
-- [ ] User-modified and unknown resources are preserved.
-- [ ] Automated tests cover critical behavior.
-- [ ] Recovery procedures are tested.
-- [ ] Documentation matches the verified implementation.
-- [ ] Release checks pass.
-
-Final engineering principle: Install only what the selected configuration requires, preserve what the user already owns, and never remove or overwrite resources without sufficient evidence of installer ownership.
+Document status: Proposed
+Version: 1.3
+Last reviewed: 2026-12-18
