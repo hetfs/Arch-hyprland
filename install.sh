@@ -26,8 +26,21 @@
 #   - The lock file descriptor is closed; stdout/stderr are captured by this
 #     script into the session log, so modules must not use dialogs or prompts.
 #   - Exit status: 0 success, non-zero failure.
-#   - --dry-run is passed ONLY to modules listed in DRY_RUN_MODULES, which
-#     must not modify the system when it is given.
+#
+# Dry-run contract:
+#   - The only permitted filesystem change is the logging infrastructure
+#     (log directory, lock file, and session log). Log rotation is disabled.
+#   - System update checks (checkupdates) are skipped during dry-run.
+#   - AUR helper resolution still applies: in non-interactive mode, pass
+#     --aur-helper when no helper is installed.
+#   - Modules listed in DRY_RUN_MODULES are executed with --dry-run and
+#     must not modify the system when it is given. Their safety must be
+#     independently tested; listing them here is not a guarantee.
+#   - Modules NOT listed in DRY_RUN_MODULES are skipped and reported, not
+#     executed.
+#
+# HETFS_LOG_DIR must resolve to a directory owned by the invoking user.
+# Do not point it at a shared or world-writable location.
 #
 # Exit status: 0 success | 1 failure | 2 usage error |
 #              3 finished, but one or more optional modules failed
@@ -60,6 +73,11 @@ readonly ASSETS_DIR="${SCRIPT_DIR}/assets"
 readonly -a APPROVED_PRESETS=(default.conf minimal.conf gaming.conf)
 
 # Single registry for installable options. Order is execution order.
+# Some options depend on earlier ones:
+#   - nvidia  before nouveau   (driver before blacklist)
+#   - sddm    before sddm_theme
+#   - zsh     before pokemon
+# Do not reorder without updating install_selected_options().
 readonly -a OPTION_KEYS=(
     nvidia nouveau input_group sddm sddm_theme gtk_themes bluetooth
     thunar quickshell xdph zsh pokemon rog dots
@@ -103,7 +121,8 @@ readonly -a CORE_SCRIPTS_BEFORE_AUR=(00-base.sh pacman.sh)
 readonly -a CORE_SCRIPTS_AFTER_AUR=(01-hypr-pkgs.sh pipewire.sh fonts.sh hyprland.sh)
 
 # Modules verified to honor --dry-run without modifying the system.
-# Add a module here only after testing it.
+# Add a module here only after testing it. The installer cannot guarantee
+# the safety of a module merely because it is listed here.
 readonly -a DRY_RUN_MODULES=(nvidia.sh nvidia_nouveau.sh)
 
 DISPLAY_MANAGER_LINK="/etc/systemd/system/display-manager.service"
@@ -209,7 +228,12 @@ log_message() {
     local plain
 
     timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
-    plain="$(printf '%s' "$message" | strip_ansi)"
+
+    if [[ "$message" == *$'\x1B'* ]]; then
+        plain="$(printf '%s' "$message" | strip_ansi)"
+    else
+        plain="$message"
+    fi
 
     if [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
         printf '%s - %s\n' "$timestamp" "$plain" >> "$LOG"
@@ -273,13 +297,16 @@ initialize_logging() {
 
     ( umask 077; : > "$LOG" )
 
-    # Best-effort log rotation.
-    find "$LOG_DIR" \
-        -maxdepth 1 \
-        -type f \
-        -name '*.log' \
-        -mtime +30 \
-        -delete 2>/dev/null || true
+    # Best-effort log rotation. Disabled during dry-run because rotation
+    # deletes existing user data.
+    if [[ "$DRY_RUN" != true ]]; then
+        find "$LOG_DIR" \
+            -maxdepth 1 \
+            -type f \
+            -name '*.log' \
+            -mtime +30 \
+            -delete 2>/dev/null || true
+    fi
 }
 
 blank() {
@@ -323,17 +350,19 @@ stop_sudo_keepalive() {
 handle_error() {
     local rc=$?
     local line="${BASH_LINENO[0]:-$LINENO}"
+    local func="${FUNCNAME[1]:-main}"
+    local src="${BASH_SOURCE[1]:-$0}"
     local failed_command="${BASH_COMMAND:-unknown}"
 
     trap - ERR
 
-    printf '\n[FATAL] Command failed with exit code %s at line %s.\n' \
-        "$rc" "$line" >&2
+    printf '\n[FATAL] Command failed with exit code %s at %s:%s in %s.\n' \
+        "$rc" "$src" "$line" "$func" >&2
 
     printf '[FATAL] Command: %s\n' "$failed_command" >&2
 
     if [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
-        log_message "${ERROR} Installation aborted at line ${line}. Exit code: ${rc}" || true
+        log_message "${ERROR} Installation aborted at ${src}:${line} in ${func}. Exit code: ${rc}" || true
         log_message "${NOTE} Check the installation log: ${LOG}" || true
     fi
 
@@ -356,14 +385,22 @@ handle_exit() {
 }
 
 handle_signal() {
-    log_message "${WARN} Interrupted." || true
+    local sig="${1:-INT}"
+    local code=130
+
+    if [[ "$sig" == "TERM" ]]; then
+        code=143
+    fi
+
+    log_message "${WARN} Interrupted by SIG${sig}." || true
     error_logged=true
-    exit 130
+    exit "$code"
 }
 
 trap handle_error ERR
 trap handle_exit EXIT
-trap handle_signal INT TERM
+trap 'handle_signal INT' INT
+trap 'handle_signal TERM' TERM
 
 # ============================================================
 # Runtime validation
@@ -461,12 +498,26 @@ check_sudo() {
 }
 
 # Keep the sudo timestamp fresh during long builds so modules never stall on
-# a password prompt in the middle of an installation.
+# a password prompt in the middle of an installation. If the keepalive is
+# lost, warn visibly on the terminal and record the failure in the session
+# log. Logging failures must never terminate the installer.
 start_sudo_keepalive() {
     (
         while true; do
             sleep 50
-            sudo -n true 2>/dev/null || exit 0
+            if ! sudo -n true 2>/dev/null; then
+                printf '%s sudo keepalive lost; a password prompt may appear.\n' \
+                    '[WARN]' >&2
+
+                if [[ -n "$LOG" && -f "$LOG" && ! -L "$LOG" ]]; then
+                    printf '%s - %s\n' \
+                        "$(date '+%Y-%m-%d %H:%M:%S')" \
+                        '[WARN] sudo keepalive lost; a password prompt may appear.' \
+                        >> "$LOG" 2>/dev/null || true
+                fi
+
+                exit 0
+            fi
             kill -0 "$$" 2>/dev/null || exit 0
         done
     ) &
@@ -475,7 +526,7 @@ start_sudo_keepalive() {
 
 check_pulseaudio() {
     if pacman -Qq pulseaudio >/dev/null 2>&1; then
-        log_message "${ERROR} PulseAudio is installed."
+        log_message "${ERROR} PulseAudio is installed (conflicts with PipeWire)."
         log_message "${NOTE} Resolve the PulseAudio/PipeWire conflict before continuing."
         return 1
     fi
@@ -485,8 +536,13 @@ check_pulseaudio() {
 # Logged command execution
 # ============================================================
 
+# Run a command and tee its output to the session log. The command's
+# exit status is preserved; a failure in the tee pipeline is reported
+# separately so it cannot mask the command's real status.
 run_logged() {
-    local rc
+    local command_status=0
+    local tee_status=0
+    local -a pipeline_status=()
 
     if (( $# == 0 )); then
         log_message "${ERROR} run_logged requires a command."
@@ -494,12 +550,25 @@ run_logged() {
     fi
 
     if "$@" 2>&1 | tee -a "$LOG"; then
-        return 0
+        pipeline_status=(0 0)
     else
-        rc=$?
-        log_message "${ERROR} Command failed with exit code ${rc}: $*"
-        return "$rc"
+        pipeline_status=("${PIPESTATUS[@]}")
     fi
+
+    command_status="${pipeline_status[0]:-0}"
+    tee_status="${pipeline_status[1]:-0}"
+
+    if (( command_status != 0 )); then
+        log_message "${ERROR} Command failed with exit code ${command_status}: $*"
+        return "$command_status"
+    fi
+
+    if (( tee_status != 0 )); then
+        log_message "${ERROR} Unable to write command output to the session log."
+        return "$tee_status"
+    fi
+
+    return 0
 }
 
 # ============================================================
@@ -512,6 +581,14 @@ check_system_updates() {
 
     system_update_status="unknown"
     system_update_details=""
+
+    # Dry-run must not perform filesystem operations outside the logging
+    # infrastructure. checkupdates uses a temporary package database and
+    # may access the network.
+    if [[ "$DRY_RUN" == true ]]; then
+        log_message "${INFO} [dry-run] System update check skipped."
+        return 0
+    fi
 
     if ! command -v checkupdates >/dev/null 2>&1; then
         log_message "${WARN} checkupdates is unavailable."
@@ -721,10 +798,21 @@ resolve_preset_path() {
     local name
     local candidate
     local resolved_path
+    local preset_dir_real
 
-    # Accept "presets/<name>" or the absolute path of an approved preset.
-    name="${preset#"${PRESET_DIR}/"}"
-    name="${name#presets/}"
+    # Normalize: allow bare "default.conf", "presets/default.conf",
+    # or the absolute path to an approved preset.
+    case "$preset" in
+        "${PRESET_DIR}/"*)
+            name="${preset#"${PRESET_DIR}/"}"
+            ;;
+        presets/*)
+            name="${preset#presets/}"
+            ;;
+        *)
+            name="$preset"
+            ;;
+    esac
 
     if ! contains "$name" "${APPROVED_PRESETS[@]}"; then
         log_message "${ERROR} Preset path is not permitted: ${preset}"
@@ -748,13 +836,19 @@ resolve_preset_path() {
         return 1
     fi
 
+    if ! preset_dir_real="$(realpath -e -- "$PRESET_DIR")"; then
+        log_message "${ERROR} Unable to resolve preset directory."
+        return 1
+    fi
+
     if ! resolved_path="$(realpath -e -- "$candidate")"; then
         log_message "${ERROR} Unable to resolve preset path."
         return 1
     fi
 
-    if [[ "$resolved_path" != "$candidate" ]]; then
-        log_message "${ERROR} Resolved preset path is not permitted."
+    # The resolved candidate must remain inside the resolved preset directory.
+    if [[ "$resolved_path" != "$preset_dir_real/"* ]]; then
+        log_message "${ERROR} Resolved preset path escapes the preset directory."
         return 1
     fi
 
@@ -849,6 +943,8 @@ check_display_managers_running() {
 
     active_services=()
 
+    # Safeguard: the display-manager.service alias may point to a manager
+    # not present in the list above.
     enabled="$(resolve_display_manager)"
 
     if [[ -n "$enabled" && "$enabled" != "sddm.service" ]]; then
@@ -857,8 +953,14 @@ check_display_managers_running() {
 
     if command -v systemctl >/dev/null 2>&1; then
         for service in "${services[@]}"; do
-            if systemctl is-active --quiet "$service" 2>/dev/null; then
+            if systemctl is-enabled --quiet "$service" 2>/dev/null; then
                 if ! contains "${service} (enabled)" "${active_services[@]}"; then
+                    active_services+=("${service} (enabled)")
+                fi
+            fi
+
+            if systemctl is-active --quiet "$service" 2>/dev/null; then
+                if ! contains "${service} (active)" "${active_services[@]}"; then
                     active_services+=("${service} (active)")
                 fi
             fi
@@ -940,7 +1042,7 @@ parse_selection() {
 
 show_message() {
     if [[ "$NON_INTERACTIVE" == true ]]; then
-        log_message "${WARN} ${2//\\n/ }"
+        log_message "${WARN} [$1] ${2//\\n/ }"
         return 0
     fi
 
@@ -957,12 +1059,18 @@ resolve_aur_helper() {
     local selection
 
     if command -v paru >/dev/null 2>&1; then
+        if [[ -n "$aur_helper_request" && "$aur_helper_request" != "paru" ]]; then
+            log_message "${NOTE} --aur-helper ${aur_helper_request} ignored; paru is already installed."
+        fi
         aur_helper="paru"
         log_message "${OK} Existing AUR helper detected: paru"
         return 0
     fi
 
     if command -v yay >/dev/null 2>&1; then
+        if [[ -n "$aur_helper_request" && "$aur_helper_request" != "yay" ]]; then
+            log_message "${NOTE} --aur-helper ${aur_helper_request} ignored; yay is already installed."
+        fi
         aur_helper="yay"
         log_message "${OK} Existing AUR helper detected: yay"
         return 0
@@ -1077,13 +1185,17 @@ validate_script_files() {
 
 # execute_script SCRIPT [ARGS...]
 # Runs a module following the module contract documented in the header.
+# The module's exit status is preserved; a tee failure is reported
+# separately so it cannot mask the module's real status.
 execute_script() {
     local script="${1:-}"
     shift || true
 
     local script_path="${SCRIPT_DIRECTORY}/${script}"
     local -a args=("$@")
-    local rc
+    local command_status=0
+    local tee_status=0
+    local -a pipeline_status=()
 
     if [[ -L "$script_path" || ! -f "$script_path" || ! -r "$script_path" ]]; then
         log_message "${ERROR} Invalid or missing script: ${script_path}"
@@ -1110,13 +1222,26 @@ execute_script() {
         HETFS_NONINTERACTIVE="$([[ "$NON_INTERACTIVE" == true ]] && printf 1 || printf 0)" \
         bash "$script_path" "${args[@]}"
     ) 9>&- 2>&1 | tee -a "$LOG"; then
-        log_message "${OK} Completed: ${script}"
-        return 0
+        pipeline_status=(0 0)
     else
-        rc=$?
-        log_message "${ERROR} Execution failed: ${script} (exit ${rc})"
-        return "$rc"
+        pipeline_status=("${PIPESTATUS[@]}")
     fi
+
+    command_status="${pipeline_status[0]:-0}"
+    tee_status="${pipeline_status[1]:-0}"
+
+    if (( command_status != 0 )); then
+        log_message "${ERROR} Execution failed: ${script} (exit ${command_status})"
+        return "$command_status"
+    fi
+
+    if (( tee_status != 0 )); then
+        log_message "${ERROR} Unable to write ${script} output to the session log."
+        return "$tee_status"
+    fi
+
+    log_message "${OK} Completed: ${script}"
+    return 0
 }
 
 # Core modules: any failure stops the installation.
@@ -1407,9 +1532,13 @@ Usage:
 Options:
   --preset FILE        Load defaults from an approved repository preset.
   --aur-helper NAME    yay or paru; installed only if no AUR helper exists.
-  --dry-run            Preview the run. Nothing is installed or changed except
-                       the session log. Only modules with verified dry-run
-                       support are executed (with --dry-run); others are listed.
+  --dry-run            Preview the run. The only permitted filesystem change
+                       is the logging infrastructure (log directory, lock file,
+                       and session log). Log rotation and system update checks
+                       are disabled. Modules with verified dry-run support are
+                       executed with --dry-run; other modules are listed and
+                       skipped. AUR helper resolution still applies: pass
+                       --aur-helper when no helper is installed.
   -y, --yes            Non-interactive: no dialogs, no sudo prompts beyond the
                        initial one, no reboot prompt. Selection comes from the
                        preset (no preset = core installation only).
@@ -1434,6 +1563,9 @@ System update policy:
   The installer does not perform full system upgrades.
   Run 'sudo pacman -Syu' yourself when appropriate.
   The installer may check update status if checkupdates is available.
+
+HETFS_LOG_DIR must resolve to a directory owned by the invoking user.
+Do not point it at a shared or world-writable location.
 
 Exit status:
   0 success | 1 failure | 2 usage error | 3 optional module(s) failed
@@ -1497,6 +1629,11 @@ parse_arguments() {
                 ;;
         esac
     done
+
+    # Evaluated after parsing so flag order does not matter.
+    if [[ "$IGNORE_UPDATES" == true && "$NON_INTERACTIVE" != true ]]; then
+        printf '[WARN] --ignore-updates has no effect without --yes.\n' >&2
+    fi
 }
 
 # ============================================================
@@ -1726,7 +1863,8 @@ main() {
     # --------------------------------------------------------
 
     if [[ "$DRY_RUN" == true ]]; then
-        log_message "${OK} Dry run complete. Nothing was installed or changed."
+        log_message "${OK} Dry run complete. No system installation or configuration changes were made."
+        log_message "${NOTE} Logging infrastructure was created or updated."
     elif pacman -Qq hyprland >/dev/null 2>&1 ||
          pacman -Qq hyprland-git >/dev/null 2>&1; then
 
@@ -1764,7 +1902,7 @@ main() {
                     n|no)
                         log_message "${INFO} Reboot skipped."
 
-                        if detect_nvidia; then
+                        if [[ "$nvidia_detected" == true ]]; then
                             log_message "${WARN} NVIDIA configuration may require a reboot."
                         fi
 
@@ -1797,6 +1935,7 @@ main() {
     fi
 
     log_message "${OK} Installer completed."
+    exit 0
 }
 
 # ============================================================
