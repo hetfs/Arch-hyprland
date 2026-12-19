@@ -84,7 +84,7 @@ HETFS Arch-Hyprland automates desktop provisioning through an interactive instal
 The core installation provisions a curated Hyprland desktop environment.
 
 | Component | Purpose |
-|---|---|
+| --- | --- |
 | **Hyprland** | Wayland compositor |
 | **Waybar** | Status bar |
 | **WezTerm** | Terminal emulator |
@@ -111,7 +111,7 @@ The core installation provisions a curated Hyprland desktop environment.
 ### Supported Environment
 
 | Requirement | Details |
-|---|---|
+| --- | --- |
 | **Operating system** | Arch Linux |
 | **Bash** | 4.4 or newer |
 | **User account** | Regular non-root account |
@@ -209,7 +209,7 @@ Presets provide initial selections for the interactive installer.
 They are plain configuration files containing `ON` and `OFF` values. They are parsed and validated by the installer and are **never executed or sourced as shell scripts**.
 
 | Preset | Description | Status |
-|---|---|---|
+| --- | --- | --- |
 | [`default.conf`](presets/default.conf) | Conservative installation with optional components disabled | ✅ Available |
 | [`minimal.conf`](presets/minimal.conf) | Minimal desktop selection with XDG portal and HETFS dotfiles enabled | ❌ Unavailable |
 | [`gaming.conf`](presets/gaming.conf) | Gaming-oriented selection with hardware and desktop options enabled | ❌ Unavailable |
@@ -257,7 +257,7 @@ For the separate HETFS desktop configuration, see [HETFS Arch Dotfiles](https://
 The installer provides additional components through selectable installation modules.
 
 | Component | Description |
-|---|---|
+| --- | --- |
 | **Bluetooth** | BlueZ installation and Bluetooth service configuration |
 | **Thunar** | File manager, archive integration, and default file-manager configuration |
 | **SDDM** | Display manager installation and service configuration |
@@ -706,7 +706,7 @@ For meaningful testing:
 ## References
 
 | Reference | Purpose |
-|---|---|
+| --- | --- |
 | [HETFS Arch-Hyprland](https://github.com/hetfs/Arch-hyprland) | Main installer repository |
 | [HETFS Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots) | Separate HETFS desktop configuration project |
 | [Hyprland](https://hyprland.org/) | Upstream Wayland compositor |
@@ -716,8 +716,6 @@ For meaningful testing:
 | [Catppuccin GTK](https://github.com/catppuccin/gtk) | GTK theme source |
 | [Catppuccin SDDM](https://github.com/catppuccin/sddm) | SDDM login theme source |
 | [JaKooLit GTK Themes and Icons](https://github.com/JaKooLit) | Additional GTK themes and icon resources |
-
-> **HETFS Hyprland-Dots** is a separate configuration project, not a currently functioning dependency of the installer. Its installation integration remains unavailable until `dotfiles-main.sh` is implemented.
 
 ---
 
@@ -729,4 +727,4 @@ See the [LICENSE](LICENSE) file for the complete license terms.
 
 ---
 
-**HETFS LTD.** — *Code for a Brighter Future.*
+**HETFS LTD.** *Code for a Brighter Future.*
