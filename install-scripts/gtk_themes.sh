@@ -14,6 +14,8 @@
 #   https://github.com/JaKooLit/GTK-themes-icons
 #   Commit: 1ee8d6bbe9745fd4be580a7621e2d611b00f4967
 #
+# Minimum Bash: 4.4
+#
 # Responsibilities:
 #   - Install Catppuccin GTK (default: Mocha Mauve).
 #   - Install additional GTK themes and icon collections.
@@ -22,18 +24,72 @@
 #   - Preserve existing user files and theme directories.
 #
 # Ownership:
-#   - Parent installer owns logging and orchestration.
-#   - Global_functions.sh owns shared package operations.
+#   - Parent installer owns execution order.
+#   - Parent installer owns logging and output capture.
+#   - Parent installer owns user interaction.
+#   - Parent installer owns system update policy.
+#   - Parent installer owns file-permission policy.
 #   - This script does not change the caller's working directory.
+#   - This script does not override the caller's umask.
 #   - This script does not configure the active GTK theme.
 #   - This script does not modify GTK4/Libadwaita settings.
 #   - This script does not perform system upgrades.
+#   - This script does not create log files.
+#
+# Package provenance note:
+#   All dependencies (curl, python) are available in official
+#   Arch repositories. Installations use install_package_pacman()
+#   rather than the AUR helper, so no yay/paru installation is
+#   required. Extraction uses Python's tarfile and zipfile
+#   modules; neither the tar nor the unzip binary is required.
+#
+# Strict mode note:
+#   --strict requires the checksum pins in the
+#   CATPPUCCIN_SHA256 map and the GTK_COLLECTION_SHA256
+#   variable to be populated with verified hashes before
+#   use. Both are shipped empty, so --strict fails closed
+#   at the first checksum verification. This is intentional:
+#   the option is not operational until the pins are
+#   supplied. Regular (non-strict) invocations continue
+#   under HTTPS with pinned upstream version/commit.
+#
+# Sudo note:
+#   sudo -v is called in check_requirements(). It fails
+#   early if credentials cannot be obtained and primes the
+#   timestamp so the first install_package_pacman() sudo
+#   call does not prompt mid-pipeline in the parent
+#   installer's tee context.
+#
+# Entry-point note:
+#   main is called in a conditional context so that
+#   expected non-zero returns from main do not trigger the
+#   ERR trap. This is paired with explicit status
+#   forwarding in the entry-point block. All failure paths
+#   inside main and its callees are handled explicitly;
+#   set -e behavior inside main is not relied upon.
+#
+# Budget exhaustion on staging cleanup failure:
+#   If a staging directory cannot be removed, the leftover
+#   extracted data still occupies disk but the extracted
+#   size has already been subtracted from the budget. To
+#   keep the budget meaningful as an aggregate disk-usage
+#   bound, the remaining budget is exhausted on cleanup
+#   failure: subsequent archives cannot consume further
+#   extraction allowance while the leftover data remains
+#   on disk. The temporary directory tree itself is
+#   removed at process exit by the cleanup trap.
+#
+# Dry-run note:
+#   This script does not implement a dry-run path. The
+#   parent installer must not invoke it in dry-run mode.
 #
 # Requirements:
 #   - Bash 4.4+
 #   - Arch Linux
-#   - Python 3.9+
-#   - sudo only when dependencies are missing
+#   - Non-root execution
+#   - Global_functions.sh alongside this script
+#   - pacman, sudo, dirname, grep
+#   - Python 3.9+ (installed if missing; version checked after install)
 #
 # Usage:
 #   ./gtk_themes.sh
@@ -49,7 +105,30 @@
 #   2 - Invalid command-line usage
 
 set -Eeuo pipefail
-IFS=$'\n\t'
+IFS=$' \t\n'
+
+# ============================================================
+# Early runtime validation
+# ============================================================
+
+# dirname is used below to resolve SCRIPT_DIR before the
+# shared library is sourced.
+if ! command -v dirname >/dev/null 2>&1; then
+    printf '[ERROR] Required command not found: dirname\n' >&2
+    exit 1
+fi
+
+if (( BASH_VERSINFO[0] < 4 ||
+      (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    printf '[ERROR] Bash 4.4 or newer is required.\n' >&2
+    exit 1
+fi
+
+if (( EUID == 0 )); then
+    printf '[ERROR] Do not run this script as root.\n' >&2
+    printf '[ERROR] Run it using your regular user account.\n' >&2
+    exit 1
+fi
 
 # ============================================================
 # Configuration
@@ -78,7 +157,12 @@ readonly EXTRACTION_TIMEOUT=300
 
 # Optional SHA-256 pins.
 #
-# Add verified hashes before enabling --strict.
+# --strict requires the pins below to be populated with
+# verified hashes. Both are shipped empty, so --strict
+# fails closed at the first checksum verification. This
+# is intentional: strict mode is not operational until
+# the pins are supplied. Non-strict invocations continue
+# under HTTPS with pinned upstream version/commit.
 #
 # Catppuccin key format:
 #   flavor-accent
@@ -95,6 +179,48 @@ declare -A CATPPUCCIN_SHA256=(
 GTK_COLLECTION_SHA256=""
 
 # ============================================================
+# Script paths
+# ============================================================
+
+readonly SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd -P
+)"
+
+readonly GLOBAL_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
+
+# ============================================================
+# Dependency packages
+# ============================================================
+#
+# All of these are in official Arch repositories. The module
+# installs them via install_package_pacman() rather than
+# install_package(), so no AUR helper is required.
+#
+# Extraction uses Python's tarfile and zipfile libraries.
+# Neither the tar binary nor the unzip binary is invoked.
+# gtk-engine-murrine is AUR-only and is deliberately
+# excluded; neither the Catppuccin release archive nor the
+# JaKooLit collection requires it to install or load.
+
+readonly -a DEPENDENCY_PACKAGES=(
+    curl
+    python
+)
+
+readonly -a DEPENDENCY_COMMANDS=(
+    curl
+    python3
+    sha256sum
+    find
+    mktemp
+    stat
+    timeout
+    mv
+    realpath
+)
+
+# ============================================================
 # Runtime state
 # ============================================================
 
@@ -103,8 +229,6 @@ ACCENT="$DEFAULT_ACCENT"
 
 STRICT=false
 INSTALL_COLLECTION=true
-
-SCRIPT_DIR=""
 
 DATA_HOME=""
 THEMES_DIRECTORY=""
@@ -117,24 +241,37 @@ INSTALLED_THEME_NAME=""
 CATPPUCCIN_STATUS="not run"
 COLLECTION_STATUS="not run"
 
+# Cumulative extracted-size budget for the collection.
+# Shared across all nested archives so that multiple
+# small archives cannot exceed the intended aggregate
+# extraction limit even though each individually fits
+# inside MAX_COLLECTION_EXTRACTED_SIZE.
+COLLECTION_EXTRACTED_BUDGET=0
+
 # ============================================================
 # Output
 # ============================================================
+#
+# These helpers use the shared library's color variables when
+# available and fall back to plain-text labels when the
+# library has not been sourced yet (argument handling and
+# early validation paths). This keeps labels grep-consistent
+# in logs and CI while honoring TTY coloring.
 
 print_info() {
-    printf '[INFO] %s\n' "$*"
+    printf '%s %s\n' "${INFO:-[INFO]}" "$*"
 }
 
 print_success() {
-    printf '[OK] %s\n' "$*"
+    printf '%s %s\n' "${OK:-[OK]}" "$*"
 }
 
 print_warning() {
-    printf '[WARN] %s\n' "$*" >&2
+    printf '%s %s\n' "${WARN:-[WARN]}" "$*" >&2
 }
 
 print_error() {
-    printf '[ERROR] %s\n' "$*" >&2
+    printf '%s %s\n' "${ERROR:-[ERROR]}" "$*" >&2
 }
 
 # ============================================================
@@ -218,6 +355,12 @@ Available accents:
 Defaults:
   Flavor: ${DEFAULT_FLAVOR}
   Accent: ${DEFAULT_ACCENT}
+
+Note:
+  --strict requires the checksum pins in the configuration to
+  be populated. With the shipped empty pins, every --strict
+  run will fail at the first checksum verification. This is
+  deliberate fail-closed behavior.
 
 Examples:
   ./${SCRIPT_NAME}
@@ -333,21 +476,19 @@ validate_selection() {
 # ============================================================
 
 check_requirements() {
-    if (( BASH_VERSINFO[0] < 4 ||
-        (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    if [[ ! -f /etc/arch-release ]]; then
+        # /etc/os-release fallback. grep is checked inline
+        # because the shared library is not yet sourced.
+        if ! command -v grep >/dev/null 2>&1; then
+            print_error "Required command not found: grep"
+            return 1
+        fi
 
-        print_error "Bash 4.4 or newer is required."
-        return 1
-    fi
-
-    if [[ ! -e /etc/arch-release ]]; then
-        print_error "This installer supports Arch Linux only."
-        return 1
-    fi
-
-    if (( EUID == 0 )); then
-        print_error "Run this installer as a regular user."
-        return 1
+        if [[ ! -r /etc/os-release ]] ||
+           ! grep -Eq '^ID="?arch"?$' /etc/os-release; then
+            print_error "This installer supports Arch Linux only."
+            return 1
+        fi
     fi
 
     if [[ -z "${HOME:-}" || ! -d "$HOME" ]]; then
@@ -355,86 +496,97 @@ check_requirements() {
         return 1
     fi
 
-    SCRIPT_DIR="$(
-        cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
-            pwd -P
-    )" || {
-        print_error "Unable to resolve the script directory."
-        return 1
-    }
-
-    if [[ ! -f "$SCRIPT_DIR/Global_functions.sh" ]]; then
-        print_error "Global_functions.sh was not found."
+    if [[ -L "$GLOBAL_FUNCTIONS" ||
+          ! -f "$GLOBAL_FUNCTIONS" ||
+          ! -r "$GLOBAL_FUNCTIONS" ]]; then
+        print_error "Global_functions.sh is missing, unreadable, or a symlink."
         return 1
     fi
 
     # shellcheck source=Global_functions.sh
-    source "$SCRIPT_DIR/Global_functions.sh"
+    if ! source "$GLOBAL_FUNCTIONS"; then
+        print_error "Failed to load Global_functions.sh."
+        return 1
+    fi
 
+    require_not_root || return 1
     require_command pacman || return 1
+    require_command sudo || return 1
+
+    # sudo -v fails early if credentials cannot be obtained
+    # and primes the timestamp so the first install_package_pacman
+    # call does not prompt mid-pipeline.
+    if ! sudo -v; then
+        print_error "sudo authentication failed."
+        return 1
+    fi
 
     print_success "Platform and shared library validated."
+}
+
+# ============================================================
+# Dependency validation
+# ============================================================
+
+validate_dependencies() {
+    local package
+    local -A seen=()
+
+    for package in "${DEPENDENCY_PACKAGES[@]}"; do
+        if ! validate_package_name "$package"; then
+            printf '%s Invalid dependency package: %s\n' \
+                "$ERROR" "$package" >&2
+            return 1
+        fi
+
+        if [[ -n "${seen[$package]:-}" ]]; then
+            printf '%s Duplicate dependency package: %s\n' \
+                "$ERROR" "$package" >&2
+            return 1
+        fi
+
+        seen["$package"]=1
+    done
+
+    return 0
 }
 
 # ============================================================
 # Dependency management
 # ============================================================
 
+# install_package_pacman() prints its own per-package
+# progress and completion messages, and skips packages
+# already installed. This function adds only the collection
+# heading and failure reporting.
+
 ensure_dependencies() {
     local package
     local command_name
-
-    local -a packages=(
-        curl
-        python
-        tar
-        gtk-engine-murrine
-    )
-
-    local -a commands=(
-        curl
-        python3
-        tar
-        sha256sum
-        find
-        mktemp
-        stat
-        timeout
-        mv
-        realpath
-    )
+    local python_version
 
     print_info "Checking installation dependencies..."
 
-    for package in "${packages[@]}"; do
-        if ! is_package_installed "$package"; then
-            print_info "Installing missing dependency: $package"
-
-            if ! install_package_pacman "$package"; then
-                print_error "Unable to install dependency: $package"
-                return 1
-            fi
-        fi
-    done
-
-    for command_name in "${commands[@]}"; do
-        if ! command -v "$command_name" >/dev/null 2>&1; then
-            print_error "Required command not found: $command_name"
+    for package in "${DEPENDENCY_PACKAGES[@]}"; do
+        if ! install_package_pacman "$package"; then
+            print_error "Unable to install dependency: $package"
             return 1
         fi
     done
 
-    local python_version
+    for command_name in "${DEPENDENCY_COMMANDS[@]}"; do
+        require_command "$command_name" || return 1
+    done
 
-    python_version="$(
-        python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'
-    )" || {
-        print_error "Unable to determine the Python version."
-        return 1
-    }
-
-    if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
-        print_error "Python 3.9 or newer is required. Found: $python_version"
+    # Python 3.9+ is required. The check runs after the
+    # python package has been installed, so on a fresh
+    # system this is a sanity check against the repos.
+    if ! python_version="$(python3 -c '
+import sys
+print(".".join(map(str, sys.version_info[:3])))
+sys.exit(0 if sys.version_info >= (3, 9) else 1)
+' 2>/dev/null)"; then
+        print_error "Python 3.9 or newer is required. Found: ${python_version:-unknown}"
         return 1
     fi
 
@@ -488,17 +640,26 @@ initialize_directories() {
             print_error "Directory is not writable: $directory"
             return 1
         fi
-
-        case "$directory" in
-            "$THEMES_DIRECTORY"|"$LEGACY_THEMES_DIRECTORY"|"$ICONS_DIRECTORY")
-                ;;
-        esac
     done
 
     # Resolve destination paths after directory creation.
-    THEMES_DIRECTORY="$(realpath -e -- "$THEMES_DIRECTORY")"
-    LEGACY_THEMES_DIRECTORY="$(realpath -e -- "$LEGACY_THEMES_DIRECTORY")"
-    ICONS_DIRECTORY="$(realpath -e -- "$ICONS_DIRECTORY")"
+    # initialize_directories() is called via `|| return 1`,
+    # so the caller does not depend on set -e to catch
+    # failures here. Handle each realpath explicitly.
+    THEMES_DIRECTORY="$(realpath -e -- "$THEMES_DIRECTORY")" || {
+        print_error "Unable to resolve themes directory."
+        return 1
+    }
+
+    LEGACY_THEMES_DIRECTORY="$(realpath -e -- "$LEGACY_THEMES_DIRECTORY")" || {
+        print_error "Unable to resolve legacy themes directory."
+        return 1
+    }
+
+    ICONS_DIRECTORY="$(realpath -e -- "$ICONS_DIRECTORY")" || {
+        print_error "Unable to resolve icons directory."
+        return 1
+    }
 
     # Keep the main staging directory on the same filesystem
     # as the Catppuccin destination.
@@ -631,6 +792,10 @@ verify_checksum() {
 #   - Unsupported archive entries
 #   - Excessive archive entry counts
 #   - Excessive extracted size
+#
+# On success, prints the total extracted size in bytes
+# to stdout. On failure, prints an error message to
+# stderr and exits non-zero.
 #
 # Extraction occurs in a private staging directory.
 
@@ -827,7 +992,7 @@ try:
         extract_tar()
     else:
         raise ValueError("Unsupported or invalid archive format.")
-
+    print(total_size)
 except Exception as error:
     print(f"[ERROR] Archive extraction failed: {error}", file=sys.stderr)
     sys.exit(1)
@@ -838,13 +1003,42 @@ PY
 # Directory inspection
 # ============================================================
 
+# List entries of a directory into a temporary file, then
+# map that file into an array. This propagates find's
+# exit status, which process-substitution would silently
+# swallow. Returns non-zero on find failure, cleanup
+# failure, or any unexpected layout condition.
+#
+# Temp file cleanup is checked: a leftover listing file
+# under the private staging directory is worth reporting
+# rather than silently ignoring. There is no accumulated
+# state to preserve here, so a cleanup failure is treated
+# as a function-level failure.
+
 single_subdirectory() {
     local directory="$1"
+    local list_file
     local -a entries=()
 
-    mapfile -d '' -t entries < <(
-        find "$directory" -mindepth 1 -maxdepth 1 -print0
-    )
+    list_file="$(mktemp "$TEMP_DIR/find.XXXXXXXX")" || {
+        print_error "Unable to create temporary list file."
+        return 1
+    }
+
+    if ! find "$directory" -mindepth 1 -maxdepth 1 -print0 > "$list_file"; then
+        if ! rm -f -- "$list_file"; then
+            print_warning "Unable to remove temporary listing file: $list_file"
+        fi
+        print_error "Failed to list directory: $directory"
+        return 1
+    fi
+
+    mapfile -d '' -t entries < "$list_file"
+
+    if ! rm -f -- "$list_file"; then
+        print_warning "Unable to remove temporary listing file: $list_file"
+        return 1
+    fi
 
     if (( ${#entries[@]} != 1 )); then
         return 1
@@ -888,15 +1082,40 @@ move_no_replace() {
     return 0
 }
 
+# Install every entry from a staging directory into the
+# destination directory, preserving existing entries.
+#
+# The staging directory listing is captured to a file
+# first so that find failures are detected rather than
+# silently treated as an empty directory.
+#
+# Temp file cleanup failure increments the accumulated
+# failures counter rather than returning early, so the
+# per-entry failure tally from the loop above is preserved.
+
 install_staged_entries() {
     local stage="$1"
     local destination="$2"
 
+    local list_file
     local entry
     local name
     local result
 
     local failures=0
+
+    list_file="$(mktemp "$TEMP_DIR/find.XXXXXXXX")" || {
+        print_error "Unable to create temporary list file."
+        return 1
+    }
+
+    if ! find "$stage" -mindepth 1 -maxdepth 1 -print0 > "$list_file"; then
+        if ! rm -f -- "$list_file"; then
+            print_warning "Unable to remove temporary listing file: $list_file"
+        fi
+        print_error "Failed to list staging directory: $stage"
+        return 1
+    fi
 
     while IFS= read -r -d '' entry; do
         name="${entry##*/}"
@@ -918,9 +1137,12 @@ install_staged_entries() {
                 failures=$((failures + 1))
             fi
         fi
-    done < <(
-        find "$stage" -mindepth 1 -maxdepth 1 -print0
-    )
+    done < "$list_file"
+
+    if ! rm -f -- "$list_file"; then
+        print_warning "Unable to remove temporary listing file: $list_file"
+        failures=$((failures + 1))
+    fi
 
     (( failures == 0 ))
 }
@@ -953,7 +1175,6 @@ theme_is_complete() {
 install_catppuccin_theme() {
     local archive_base
     local expected_theme_name
-    local flavor_suffix
 
     local download_url
     local archive
@@ -962,14 +1183,13 @@ install_catppuccin_theme() {
     local destination
     local result
 
-    flavor_suffix="dark"
-
-    if [[ "$FLAVOR" == "latte" ]]; then
-        flavor_suffix="light"
-    fi
-
+    # The v1.0.3 release archive unpacks to a directory named
+    # catppuccin-<flavor>-<accent>-standard+default. There is
+    # no -dark or -light suffix, regardless of flavor. The
+    # same directory name is used by the official usage
+    # documentation.
     archive_base="catppuccin-${FLAVOR}-${ACCENT}-standard+default"
-    expected_theme_name="${archive_base}-${flavor_suffix}"
+    expected_theme_name="$archive_base"
 
     download_url="https://github.com/${CATPPUCCIN_REPOSITORY}/releases/download/${CATPPUCCIN_RELEASE}/${archive_base}.zip"
 
@@ -1009,13 +1229,18 @@ install_catppuccin_theme() {
         "${CATPPUCCIN_SHA256[${FLAVOR}-${ACCENT}]:-}" \
         "Catppuccin ${FLAVOR}-${ACCENT}" || return 1
 
-    safe_extract_archive \
+    # safe_extract_archive prints the extracted size to
+    # stdout on success. This catppuccin path is a single
+    # archive with its own fixed limit, so the size is
+    # discarded; the collection path uses it for budget
+    # tracking.
+    if ! safe_extract_archive \
         "$archive" \
         "$stage" \
-        "$MAX_THEME_EXTRACTED_SIZE" || {
+        "$MAX_THEME_EXTRACTED_SIZE" >/dev/null; then
         print_error "Catppuccin archive validation failed."
         return 1
-    }
+    fi
 
     if [[ -d "$stage/$expected_theme_name" ]]; then
         extracted="$stage/$expected_theme_name"
@@ -1082,6 +1307,28 @@ install_catppuccin_theme() {
 # Additional GTK themes and icons
 # ============================================================
 
+# Each nested archive is extracted with the remaining
+# cumulative budget (COLLECTION_EXTRACTED_BUDGET) rather
+# than MAX_COLLECTION_EXTRACTED_SIZE independently. The
+# budget is consumed immediately after successful
+# extraction, before any installation attempt, so that an
+# archive whose contents cannot be installed still counts
+# against the aggregate limit.
+#
+# If staging cleanup fails, the extracted data remains
+# on disk but the extracted size has already been
+# subtracted from the budget. To keep the budget
+# meaningful as an aggregate disk-usage bound, the
+# remaining budget is exhausted on cleanup failure: no
+# further archives can consume additional extraction
+# allowance while the leftover data remains. The
+# temporary directory tree itself is removed at process
+# exit by the cleanup trap.
+#
+# Temp file cleanup failure for the listing file
+# increments the accumulated failures counter, preserving
+# the loop's finding tally.
+
 install_archive_set() {
     local source_directory="$1"
     local pattern="$2"
@@ -1090,12 +1337,39 @@ install_archive_set() {
 
     local archive
     local stage
+    local extracted_size
+    local list_file
 
     local found=0
     local failures=0
 
+    list_file="$(mktemp "$TEMP_DIR/find.XXXXXXXX")" || {
+        print_error "Unable to create temporary list file."
+        return 1
+    }
+
+    if ! find "$source_directory" \
+        -maxdepth 1 \
+        -type f \
+        -name "$pattern" \
+        -print0 > "$list_file"; then
+
+        if ! rm -f -- "$list_file"; then
+            print_warning "Unable to remove temporary listing file: $list_file"
+        fi
+
+        print_error "Failed to list $label archives in: $source_directory"
+        return 1
+    fi
+
     while IFS= read -r -d '' archive; do
         found=$((found + 1))
+
+        if (( COLLECTION_EXTRACTED_BUDGET <= 0 )); then
+            print_error "Collection extraction budget exhausted; skipping: ${archive##*/}"
+            failures=$((failures + 1))
+            continue
+        fi
 
         stage="$(
             mktemp -d "$TEMP_DIR/stage.XXXXXXXX"
@@ -1107,33 +1381,53 @@ install_archive_set() {
 
         print_info "Extracting $label: ${archive##*/}"
 
-        if ! safe_extract_archive \
+        if ! extracted_size="$(safe_extract_archive \
             "$archive" \
             "$stage" \
-            "$MAX_COLLECTION_EXTRACTED_SIZE"; then
+            "$COLLECTION_EXTRACTED_BUDGET")"; then
 
             print_error "Invalid $label archive: ${archive##*/}"
             failures=$((failures + 1))
 
-        elif ! install_staged_entries "$stage" "$destination"; then
-            print_error "Some entries from ${archive##*/} could not be installed."
-            failures=$((failures + 1))
+        elif [[ "$extracted_size" =~ ^[0-9]+$ ]]; then
+
+            # Consume the budget immediately after successful
+            # extraction. Installation failures must not
+            # return extraction credit to the budget, and the
+            # cumulative total is what bounds the collection.
+            # Python's account() enforces
+            # extracted_size <= remaining budget, so the
+            # subtraction cannot go negative.
+            COLLECTION_EXTRACTED_BUDGET=$(( COLLECTION_EXTRACTED_BUDGET - extracted_size ))
+
+            if ! install_staged_entries "$stage" "$destination"; then
+                print_error "Some entries from ${archive##*/} could not be installed."
+                failures=$((failures + 1))
+            else
+                print_success "Processed $label archive: ${archive##*/}"
+            fi
+
         else
-            print_success "Processed $label archive: ${archive##*/}"
+            print_error "Invalid extraction-size result: ${archive##*/}"
+            COLLECTION_EXTRACTED_BUDGET=0
+            failures=$((failures + 1))
         fi
 
         if ! rm -rf -- "$stage"; then
             print_warning "Unable to remove staging directory: $stage"
+            # Leftover data still occupies disk. Exhaust the
+            # remaining budget so subsequent archives cannot
+            # consume additional extraction allowance while
+            # this data remains.
+            COLLECTION_EXTRACTED_BUDGET=0
             failures=$((failures + 1))
         fi
+    done < "$list_file"
 
-    done < <(
-        find "$source_directory" \
-            -maxdepth 1 \
-            -type f \
-            -name "$pattern" \
-            -print0
-    )
+    if ! rm -f -- "$list_file"; then
+        print_warning "Unable to remove temporary listing file: $list_file"
+        failures=$((failures + 1))
+    fi
 
     if (( found == 0 )); then
         print_warning "No $label archives found."
@@ -1165,13 +1459,16 @@ install_gtk_collection() {
         "$GTK_COLLECTION_SHA256" \
         "GTK themes and icons collection" || return 1
 
-    safe_extract_archive \
+    # The outer collection archive is validated against its
+    # own limit. The nested per-theme archives below are
+    # additionally bounded by the cumulative budget.
+    if ! safe_extract_archive \
         "$archive" \
         "$source_directory" \
-        "$MAX_COLLECTION_EXTRACTED_SIZE" || {
+        "$MAX_COLLECTION_EXTRACTED_SIZE" >/dev/null; then
         print_error "GTK collection archive validation failed."
         return 1
-    }
+    fi
 
     root="$(single_subdirectory "$source_directory")" || {
         print_error "Unexpected GTK collection archive layout."
@@ -1182,6 +1479,10 @@ install_gtk_collection() {
         print_error "GTK collection is missing its theme or icon directory."
         return 1
     fi
+
+    # Initialize the shared cumulative budget for all nested
+    # extractions in this collection pass.
+    COLLECTION_EXTRACTED_BUDGET="$MAX_COLLECTION_EXTRACTED_SIZE"
 
     if ! install_archive_set \
         "$root/theme" \
@@ -1247,6 +1548,7 @@ main() {
     validate_selection || return 2
 
     check_requirements || return 1
+    validate_dependencies || return 1
 
     ensure_dependencies || return 1
 
@@ -1270,7 +1572,7 @@ main() {
         COLLECTION_STATUS="skipped"
     fi
 
-    show_summary
+    show_summary || return 1
 
     if (( failed != 0 )); then
         print_error "GTK theme installation completed with errors."
@@ -1285,7 +1587,26 @@ main() {
 # ============================================================
 # Entry point
 # ============================================================
+#
+# main is called in a conditional context so that expected
+# non-zero returns from main (usage errors, install
+# failures) do not trigger the ERR trap with a misleading
+# "Unexpected failure" message. The conditional context
+# also suppresses set -e inside main; all failure paths
+# inside main and its callees are handled explicitly with
+# `|| return 1` and `if ... then ... fi` guards, so the
+# suppression does not affect error handling here.
+#
+# The explicit exit_status forwarding preserves the
+# distinction between exit code 1 (runtime failure) and
+# exit code 2 (invalid usage).
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    main "$@"
+    if main "$@"; then
+        exit 0
+    else
+        exit_status=$?
+        trap - ERR
+        exit "$exit_status"
+    fi
 fi
