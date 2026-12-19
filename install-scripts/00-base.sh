@@ -78,6 +78,18 @@ fi
 source "$GLOBAL_FUNCTIONS"
 
 # ============================================================
+# Dependency validation
+# ============================================================
+
+# Checked before platform validation so that grep is available
+# for the /etc/os-release fallback below. Under set -e, a missing
+# grep would otherwise turn the fallback into a misleading
+# "requires Arch Linux" error.
+for command_name in pacman sudo grep; do
+    require_command "$command_name" || exit 1
+done
+
+# ============================================================
 # Platform validation
 # ============================================================
 
@@ -88,18 +100,6 @@ if [[ ! -f /etc/arch-release ]]; then
         exit 1
     fi
 fi
-
-# ============================================================
-# Dependency validation
-# ============================================================
-
-for command_name in pacman sudo grep; do
-    if ! command -v "$command_name" >/dev/null 2>&1; then
-        printf '%s Required command not found: %s\n' \
-            "$ERROR" "$command_name" >&2
-        exit 1
-    fi
-done
 
 # ============================================================
 # Privilege validation
@@ -114,54 +114,48 @@ fi
 # Install foundational packages
 # ============================================================
 
+# Each install_package_pacman call owns its own output:
+#
+#   [NOTE] Installing package or group: <name> ...
+#   [OK] Installed and verified: <name>
+#
+# On failure it prints the pacman exit code before returning
+# non-zero. The loop therefore does not add its own per-package
+# progress, completion, or error lines.
+#
+# install_package_pacman also performs post-install verification
+# via is_package_installed / is_group_installed, so a successful
+# return already guarantees the package or group is present.
+
 printf '\n%s Installing foundational Arch Linux packages.\n' "$NOTE"
 
 for package in "${BASE_PACKAGES[@]}"; do
-    printf '\n%s Installing %s.\n' "$INFO" "$package"
-
+    printf '\n'
     if ! install_package_pacman "$package"; then
-        printf '\n%s Failed to install %s.\n' \
-            "$ERROR" "$package" >&2
         exit 1
     fi
-
-    printf '%s Installation completed: %s\n' "$OK" "$package"
 done
 
 # ============================================================
-# Verify individual packages
+# Final verification
 # ============================================================
 
-printf '\n%s Verifying foundational packages.\n' "$INFO"
+# Defense-in-depth confirmation of the final environment state.
+#
+# archlinux-keyring and findutils were verified individually by
+# install_package_pacman via is_package_installed, so they are
+# not re-checked here. base-devel is re-checked explicitly to
+# make the group semantics of this script visible and to guard
+# against state drift after the install loop.
 
-for package in archlinux-keyring findutils; do
-    if ! is_package_installed "$package"; then
-        printf '%s Package verification failed: %s\n' \
-            "$ERROR" "$package" >&2
-        exit 1
-    fi
-
-    printf '%s Verified: %s\n' "$OK" "$package"
-done
-
-# ============================================================
-# Verify base-devel package group
-# ============================================================
-
-# base-devel is a package group, not an individual package.
-# Verify every member in the current sync database.
+printf '\n%s Verifying foundational environment.\n' "$INFO"
 
 if ! is_group_installed base-devel; then
-    printf '%s The base-devel package group is incomplete or could not be verified.\n' \
-        "$ERROR" >&2
+    printf '%s The base-devel package group is incomplete.\n' "$ERROR" >&2
     exit 1
 fi
 
 printf '%s Verified package group: base-devel\n' "$OK"
-
-# ============================================================
-# Verify AUR build environment
-# ============================================================
 
 if ! command -v makepkg >/dev/null 2>&1; then
     printf '%s makepkg was not found after base-devel installation.\n' \
