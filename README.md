@@ -248,7 +248,7 @@ bash ./install.sh --preset presets/default.conf
 
 The default preset keeps the dotfiles option disabled.
 
-For the separate HETFS desktop configuration, see [HETFS Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots).
+For the separate HETFS desktop configuration, see [HETFS Arch Dotfiles](https://github.com/hetfs/archdotfiles).
 
 ---
 
