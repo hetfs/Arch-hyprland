@@ -19,17 +19,37 @@
 #   - This library does not change shell options or traps.
 #   - This library does not perform full system upgrades.
 #
+# API note:
+#   - run_package_command takes a leading action verb:
+#       run_package_command "<verb>" "<package>" <command...>
+#     This consolidates progress output in one place so callers
+#     do not duplicate "Installing X" messages.
+#
+# Dry-run note:
+#   - This library does not implement dry-run behavior.
+#   - A module must not call install_* / uninstall_package during
+#     dry-run unless the module itself implements a dry-run path.
+#   - Do not add a hidden dry-run skip to these functions based on
+#     an environment variable; keep the decision at the caller.
+#
 
 # ============================================================
 # Terminal colors
 # ============================================================
 
-OK=""
-ERROR=""
-NOTE=""
-INFO=""
-WARN=""
-CAT=""
+# Severity label defaults.
+#
+# These are plain-text tags so that labels remain visible in
+# logs, CI, and non-interactive pipelines where color output
+# is not emitted. initialize_global_colors() overrides them
+# with colorized equivalents when the current stdout supports
+# color.
+OK="[OK]"
+ERROR="[ERROR]"
+NOTE="[NOTE]"
+INFO="[INFO]"
+WARN="[WARN]"
+CAT="[ACTION]"
 
 MAGENTA=""
 ORANGE=""
@@ -130,6 +150,16 @@ is_group_installed() {
 
     # Query existing sync databases.
     # This does not synchronize or refresh package databases.
+    #
+    # Because group membership is read from the current sync
+    # databases, results may reflect stale metadata if the
+    # databases have not been refreshed. That is intentional:
+    # this library never performs system upgrades or database
+    # synchronization.
+    #
+    # Note: -Sgq outputs group members only, not the group name
+    # itself. If a member happens to share the group's own name,
+    # the pacman -Qq check below will still succeed for it.
     members="$(pacman -Sgq "$group" 2>/dev/null)" || return 1
 
     [[ -n "$members" ]] || return 1
@@ -228,27 +258,52 @@ aur_helper_cmd() {
 
 # Compatibility variable for existing installation scripts.
 # New scripts should call aur_helper_cmd.
-ISAUR="${HETFS_AUR_HELPER:-}"
+#
+# Note: ISAUR is resolved once at library load time and will NOT
+# pick up an AUR helper installed later in the same shell session.
+# Prefer aur_helper_cmd for anything that runs after bootstrap.
+#
+# ISAUR only ever holds a supported helper name (yay or paru), or
+# the empty string. HETFS_AUR_HELPER values that are not supported
+# are ignored here to stay consistent with aur_helper_cmd().
+ISAUR=""
 
-if [[ -z "$ISAUR" ]]; then
-    if command -v paru >/dev/null 2>&1; then
-        ISAUR="paru"
-    elif command -v yay >/dev/null 2>&1; then
-        ISAUR="yay"
-    fi
-fi
+case "${HETFS_AUR_HELPER:-}" in
+    yay|paru)
+        ISAUR="$HETFS_AUR_HELPER"
+        ;;
+    "")
+        if command -v paru >/dev/null 2>&1; then
+            ISAUR="paru"
+        elif command -v yay >/dev/null 2>&1; then
+            ISAUR="yay"
+        fi
+        ;;
+esac
 
 # ============================================================
 # Progress reporting
 # ============================================================
 
+# show_progress <verb> <package>
+#
+# <verb> is a short phrase such as "Installing package or group",
+# "Installing AUR package via paru", or "Removing package".
+#
+# Progress messages are always printed, even when stdout is not a
+# terminal. The parent installer runs modules through:
+#
+#   bash "$script_path" 2>&1 | tee -a "$LOG"
+#
+# where stdout is a pipe. Suppressing progress on non-TTY would
+# silence it during normal installer execution. The parent already
+# decides what to capture and where to send it.
 show_progress() {
-    local package_name="${1:-package}"
+    local verb="${1:-Working}"
+    local package_name="${2:-}"
 
-    if [[ -t 1 && -n "${TERM:-}" && "$TERM" != "dumb" ]]; then
-        printf '%s Installing %s%s%s ...\n' \
-            "$NOTE" "$YELLOW" "$package_name" "$RESET"
-    fi
+    printf '%s %s: %s%s%s ...\n' \
+        "$NOTE" "$verb" "$YELLOW" "$package_name" "$RESET"
 
     return 0
 }
@@ -257,14 +312,25 @@ show_progress() {
 # Package command execution
 # ============================================================
 
+# run_package_command <verb> <package> <command...>
+#
+# Runs the command in the foreground, printing a single progress
+# line first. The parent installer captures child output using:
+#
+#   bash "$script" 2>&1 | tee -a "$LOG"
+#
+# Keeping the command in the foreground preserves its exit status
+# and avoids background-process lifecycle bugs.
 run_package_command() {
-    local package_name="${1:-}"
-
-    if (( $# < 2 )); then
+    if (( $# < 3 )); then
         printf '%s\n' \
-            "${ERROR} run_package_command requires a package name and command." >&2
+            "${ERROR} run_package_command requires a verb, package name, and command." >&2
         return 2
     fi
+
+    local verb="$1"
+    local package_name="$2"
+    shift 2
 
     if [[ -z "$package_name" ]]; then
         printf '%s\n' \
@@ -272,17 +338,8 @@ run_package_command() {
         return 2
     fi
 
-    shift
+    show_progress "$verb" "$package_name"
 
-    show_progress "$package_name"
-
-    # Run in the foreground.
-    #
-    # The parent installer captures child output using:
-    # bash "$script" 2>&1 | tee -a "$LOG"
-    #
-    # Keeping the command in the foreground preserves its
-    # exit status and avoids background-process lifecycle bugs.
     "$@"
 }
 
@@ -305,10 +362,7 @@ install_package_pacman() {
         return 0
     fi
 
-    printf '%s Installing package or group: %s%s%s\n' \
-        "$NOTE" "$YELLOW" "$package" "$RESET"
-
-    if run_package_command "$package" \
+    if run_package_command "Installing package or group" "$package" \
         sudo pacman -S --needed --noconfirm "$package"; then
         rc=0
     else
@@ -343,7 +397,10 @@ install_package() {
 
     validate_package_name "$package" || return 1
     require_not_root || return 1
+    require_command pacman || return 1
 
+    # AUR packages are always single packages, not repo groups,
+    # so is_package_installed is the correct check here.
     if is_package_installed "$package"; then
         printf '%s Package %s%s%s is already installed. Skipping.\n' \
             "$INFO" "$MAGENTA" "$package" "$RESET"
@@ -354,11 +411,15 @@ install_package() {
         return 1
     fi
 
-    printf '%s Installing AUR package: %s using %s\n' \
-        "$NOTE" "$package" "$helper"
-
     # Never pass -Syu or request a full system upgrade.
-    if run_package_command "$package" \
+    #
+    # Note: AUR helpers such as yay and paru resolve both AUR
+    # packages and official repository packages with -S. This
+    # function invokes the helper; it does not guarantee that
+    # the package originates from the AUR. Use
+    # install_package_pacman() when the caller knows the package
+    # must come from an official repository.
+    if run_package_command "Installing AUR package via ${helper}" "$package" \
         "$helper" -S --needed --noconfirm "$package"; then
         rc=0
     else
@@ -393,16 +454,20 @@ install_package_force() {
 
     validate_package_name "$package" || return 1
     require_not_root || return 1
+    require_command pacman || return 1
 
     if ! helper="$(aur_helper_cmd)"; then
         return 1
     fi
 
-    printf '%s Reinstalling AUR package: %s using %s\n' \
-        "$NOTE" "$package" "$helper"
-
     # --needed is deliberately omitted to request reinstallation.
-    if run_package_command "$package" \
+    #
+    # Note: AUR helpers may still skip a rebuild when the local
+    # version matches the AUR version. If a forced rebuild is
+    # required (e.g., after a build-flag change), pass the
+    # helper-specific force/rebuild flag (paru --rebuild, yay
+    # --rebuild, etc.) instead of relying on this function.
+    if run_package_command "Reinstalling AUR package via ${helper}" "$package" \
         "$helper" -S --noconfirm "$package"; then
         rc=0
     else
@@ -442,17 +507,16 @@ uninstall_package() {
     validate_package_name "$package" || return 1
     require_not_root || return 1
     require_command sudo || return 1
+    require_command pacman || return 1
 
     # Removal accepts installed packages, not package groups.
     if ! is_package_installed "$package"; then
-        printf '%s Package %s is not installed. Skipping.\n' \
-            "$INFO" "$package"
+        printf '%s Package %s%s%s is not installed. Skipping.\n' \
+            "$INFO" "$MAGENTA" "$package" "$RESET"
         return 0
     fi
 
-    printf '%s Removing package: %s\n' "$NOTE" "$package"
-
-    if run_package_command "$package" \
+    if run_package_command "Removing package" "$package" \
         sudo pacman -R --noconfirm "$package"; then
         rc=0
     else
@@ -465,6 +529,15 @@ uninstall_package() {
         return "$rc"
     fi
 
+    # Removal verification limitation:
+    # is_package_installed() returns a simple Boolean based on
+    # pacman -Qq. A nonzero result is treated as "package is no
+    # longer installed". This cannot distinguish a genuinely
+    # absent package from an unexpected pacman query failure.
+    # For ordinary pacman -R operations that have just returned
+    # success, the assumption holds. Full query-error reporting
+    # would require a richer package-query abstraction, which is
+    # deliberately out of scope for this library.
     if is_package_installed "$package"; then
         printf '%s Package removal could not be verified: %s\n' \
             "$ERROR" "$package" >&2
