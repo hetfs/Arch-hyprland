@@ -1,0 +1,106 @@
+name: HETFS Arch-Hyprland CI
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arch-hyprland-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shell-validation:
+    name: Shell validation and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends shellcheck
+
+      - name: Discover tracked Bash scripts
+        id: scripts
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(
+            git ls-files -z -- '*.sh'
+          )
+
+          if ((${#scripts[@]} == 0)); then
+            echo "::error::No tracked Bash scripts were found."
+            exit 1
+          fi
+
+          printf 'Found %s tracked Bash scripts.\n' "${#scripts[@]}"
+
+      - name: Validate Bash syntax
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(
+            git ls-files -z -- '*.sh'
+          )
+
+          for script in "${scripts[@]}"; do
+            printf 'Checking Bash syntax: %s\n' "$script"
+            bash -n "$script"
+          done
+
+      - name: Run ShellCheck
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(
+            git ls-files -z -- '*.sh'
+          )
+
+          shellcheck --severity=error "${scripts[@]}"
+
+      - name: Run preset validation tests
+        run: bash tests/test-preset-validation.sh
+
+      - name: Run repository hygiene tests
+        run: bash tests/test-repository-hygiene.sh
+
+  documentation-validation:
+    name: Documentation and formatting validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Install documentation validation tools
+        run: |
+          npm install --global --no-audit --no-fund \
+            markdownlint-cli2@0.17.2 \
+            editorconfig-checker@5.1.8
+
+      - name: Validate Markdown
+        run: markdownlint-cli2
+
+      - name: Validate EditorConfig
+        run: ec .
