@@ -1,14 +1,15 @@
 HETFS Arch-Hyprland — Engineering Roadmap
 
-Version: 1.8
+Version: 1.9
 Status: Proposed
 Repository: "hetfs/Arch-hyprland" (https://github.com/hetfs/Arch-hyprland)
-Baseline revision: "aab637cb8a3647626062c16daf4b6f2babdb591e"
-Baseline date: 2026-12-20
+Historical baseline revision: "aab637cb8a3647626062c16daf4b6f2babdb591e"
+Historical baseline date: 2026-12-20
+Current verified revision: "92822732ce4c0e679ff22519f739bdfdcc78c9b1"
+Current verification date: 2026-12-20
 Roadmap revision date: 2026-12-20
 Documentation specification: "docs/architecture/documents.md"
-Current roadmap: "docs/architecture/roadmap.md"
-Future canonical roadmap: "docs/roadmap.md"
+Canonical roadmap: "docs/architecture/roadmap.md"
 
 ---
 
@@ -29,7 +30,7 @@ The project aims to provide a predictable, maintainable, safe, and recoverable i
 - Maintains accurate documentation and automated validation.
 - Supports repeatable installation and recovery workflows.
 
-The installer does not install Arch Linux itself.
+The installer configures an existing Arch Linux installation. It does not install Arch Linux itself.
 
 1.1 Architectural boundaries
 
@@ -37,10 +38,10 @@ The project follows a separation-of-responsibilities architecture.
 
 Component| Primary responsibility
 Arch-Hyprland| System installation, package management, hardware configuration, services, and desktop deployment integration
-archdotfiles| User-level dotfiles, configuration templates, chezmoi source management, and user configuration deployment
-shell-config| Shell configuration and related shell tooling
-nvim-config| Neovim configuration
-wezterm-config| WezTerm configuration
+"archdotfiles"| User-level dotfiles, configuration templates, chezmoi source management, and user configuration deployment
+"shell-config"| Shell configuration and related shell tooling
+"nvim-config"| Neovim configuration
+"wezterm-config"| WezTerm configuration
 External package repositories| Distribution and maintenance of their respective software
 
 Arch-Hyprland consumes external configuration repositories. It must not independently maintain, duplicate, or replace their configuration assets.
@@ -48,8 +49,6 @@ Arch-Hyprland consumes external configuration repositories. It must not independ
 The installer owns the integration and deployment workflow, not the external configuration itself.
 
 1.2 Core engineering principles
-
-The project follows these principles:
 
 1. Explicit user selection.
 2. Minimal system modification.
@@ -64,38 +63,48 @@ The project follows these principles:
 
 ---
 
-2. Repository Baseline
+2. Repository Baseline and Evidence
 
-2.1 Baseline and verification policy
+2.1 Historical baseline
 
-The original repository baseline is:
+The original engineering baseline is:
 
 "aab637cb8a3647626062c16daf4b6f2babdb591e"
 
-Baseline inspection date: 2026-12-20.
+The historical inspection was performed on 2026-12-20. It established source-level observations, not proof that static checks, tests, or installation workflows passed.
 
-The initial inspection covered:
+Subsequent changes must not be attributed to this historical revision.
+
+2.2 Current verified baseline
+
+The latest repository revision inspected for this roadmap is:
+
+"92822732ce4c0e679ff22519f739bdfdcc78c9b1"
+
+"View the verified repository revision" (https://github.com/hetfs/Arch-hyprland/commit/92822732ce4c0e679ff22519f739bdfdcc78c9b1).
+
+The current inspection covered:
 
 - Repository tree and tracked files.
-- Main installer, bootstrap, and uninstaller.
-- Tracked shell scripts.
-- Preset files.
-- Shared installation functions.
+- Main installer and bootstrap.
+- Installation modules and shared functions.
+- Preset files and feature registry.
+- Uninstaller and existing tests.
 - Desktop configuration assets.
-- Fastfetch and Zsh configuration.
-- README and documentation specification.
-- Existing roadmap.
-- GitHub Actions and repository configuration.
+- Fastfetch and Zsh integration.
+- Dotfiles integration.
+- Documentation and repository configuration.
+- GitHub Actions workflow and its latest verified execution.
 
-The initial inspection established source-level findings. It did not establish that ShellCheck, Bash syntax validation, runtime tests, or installation tests passed.
+This revision is the reference point for the current engineering assessment. Findings must identify the exact revision on which they were verified.
 
-Important: Subsequent implementation decisions must not be represented as findings from the original baseline. Each new finding must identify the revision on which it was verified.
-
-2.2 Repository evidence register
+2.3 Evidence register
 
 Maintain the engineering findings register at:
 
 "docs/development/engineering-findings.md"
+
+This document is not present in the current verified repository tree. Its creation remains an M0 deliverable.
 
 Every finding must contain:
 
@@ -113,7 +122,7 @@ Every finding must contain:
 - Verification status.
 - Resolution reference.
 
-Verification statuses:
+Use these verification statuses:
 
 - Confirmed.
 - Requires investigation.
@@ -124,32 +133,80 @@ Verification statuses:
 - Accepted limitation.
 - Closed.
 
-2.3 Revised repository findings
+A source inspection must not be reported as a successful runtime test.
 
-Area| Current understanding| Required action
-Main installer| "install.sh" uses a feature registry| Complete orchestration and failure-path audit
-Bootstrap| "auto-install.sh" provides optional convenience installation| Verify update and trust behavior
-Uninstaller| "uninstall.sh" uses explicit allowlists| Document behavior and develop manifest migration
-Shared functions| "Global_functions.sh" is the existing canonical library| Correct inconsistent imports
-Dotfiles integration| "dotfiles-main.sh" is registered in the optional workflow| Validate external source integration
-Presets| Three preset files exist| Revalidate selections against actual feature availability
-Zsh| "zsh.sh" and "zsh_pokemon.sh" exist| Verify shared-library imports and configuration boundaries
-Fastfetch| Multiple configuration assets exist| Verify deployment and terminal compatibility
-Terminal configuration| WezTerm is the active terminal| Identify and disposition legacy Kitty references
-Legacy installer| Four scripts exist under "assets/hyprland-install/scripts/"| Establish support and maintenance status
-Documentation| Architecture documents and roadmap exist| Complete documentation structure
-CI| No established workflow was present in the original baseline| Introduce automated validation
-Tests| No established tracked automated test suite was present in the original baseline| Establish test infrastructure
-Git hygiene| Historical installation logs were tracked| Remove generated runtime artifacts safely
-Branch protection| Not established in the original baseline| Configure after CI stabilizes
+2.4 Current repository findings
 
-This table is a working assessment. Current file existence, implementation details, and CI status must be confirmed against the active repository revision before findings are closed.
+The following table records the current engineering assessment. It is not a substitute for the detailed evidence register.
 
-2.4 Main installer execution model
+Area| Verified state| Required action
+Main installer| "install.sh" uses a feature registry and optional module dispatch| Continue orchestration, dependency, and failure-path audit
+Bootstrap| "auto-install.sh" exists| Verify update, source trust, and execution behavior
+Uninstaller| "uninstall.sh" uses explicit removal allowlists| Document current behavior and design manifest migration
+Shared functions| "Global_functions.sh" is the canonical library| Verify all consumers and direct-execution assumptions
+Dotfiles integration| "dotfiles-main.sh" is registered under "dots"| Complete controlled integration and recovery testing
+Presets| Three approved presets exist| Correct parser incompatibility and verify feature selections
+Zsh| Zsh and Pokémon modules exist| Audit configuration ownership and startup integration
+Fastfetch| Multiple configuration assets exist| Verify deployment, rendering compatibility, and dependencies
+Terminal| WezTerm is the active terminal| Review remaining Kitty-specific assets and references
+AGS| "install-scripts/ags.sh" exists but is not registered in the feature registry| Decide whether to register it or retain it as an explicitly isolated module
+Legacy installer| Four scripts exist under "assets/hyprland-install/scripts/"| Establish support and maintenance disposition
+Documentation| Architecture documents exist| Correct Markdown structure, stale statements, links, and navigation
+CI| ".github/workflows/ci.yml" exists| Remediate failing validation jobs
+Tests| Preset and repository-hygiene test scripts exist| Correct failures and expand coverage
+Git hygiene| Runtime log policy and hygiene test exist| Verify the test after the preset failure is resolved
+Branch protection| Not verified as enabled| Review required checks after CI stabilizes
 
-The main installer uses a registry-based feature model.
+2.5 Current CI status
 
-Known feature keys include:
+The repository has an established GitHub Actions workflow:
+
+".github/workflows/ci.yml"
+
+It currently contains two jobs:
+
+1. Shell validation and regression tests.
+2. Documentation and formatting validation.
+
+The workflow uses least-privilege "contents: read" permissions and pins its third-party GitHub Actions by commit SHA.
+
+The latest verified run is:
+
+"GitHub Actions run 50651876243" (https://github.com/hetfs/Arch-hyprland/actions/runs/50651876243).
+
+Validation| Latest result
+Bash syntax validation| Passed
+ShellCheck| Passed
+Preset regression tests| Failed
+Repository hygiene tests| Skipped
+Markdown lint| Failed
+EditorConfig validation| Skipped
+
+The workflow exists, but CI is not yet healthy.
+
+The current failure must be treated as a remediation task. Do not describe CI as passing or branch protection as ready until the required checks succeed consistently.
+
+2.6 Preset validation defect
+
+The approved preset files currently contain explanatory text and separators that are not valid entries under the strict parser in "install.sh".
+
+The parser accepts supported "key=ON" and "key=OFF" assignments, blank lines, and comment lines. Other content is rejected.
+
+Consequently, the approved presets fail regression validation.
+
+The remediation must:
+
+- Preserve explanatory content as comments.
+- Preserve existing option values.
+- Retain strict parsing.
+- Avoid evaluating preset files as shell code.
+- Keep path validation and preset allowlisting intact.
+
+Do not weaken the parser to accommodate malformed preset files.
+
+2.7 Feature registry and AGS
+
+The current feature registry contains these 14 optional keys:
 
 - "nvidia"
 - "nouveau"
@@ -166,130 +223,93 @@ Known feature keys include:
 - "rog"
 - "dots"
 
-The established installation sequence is:
+The existing "install-scripts/ags.sh" module is not registered in "OPTION_KEYS" or "OPTION_SCRIPTS".
 
-1. "00-base.sh"
-2. "pacman.sh"
-3. Selected AUR helper installer.
-4. "01-hypr-pkgs.sh"
-5. "pipewire.sh"
-6. "fonts.sh"
-7. "hyprland.sh"
-8. Selected optional feature modules.
-9. Fastfetch asset deployment.
-10. "02-Final-Check.sh"
+Its existence does not make AGS an available installer feature.
 
-Optional features are resolved through the "OPTION_SCRIPTS" registry in "install.sh".
+An explicit architectural decision is required:
 
-The parent installer owns:
+- Register AGS as an optional feature after reviewing dependencies, user selection, failure behavior, and testing; or
+- Retain it as an isolated module and document that the main installer does not invoke it.
 
-- Orchestration.
-- Logging.
-- User interaction.
-- Preset selection.
-- Feature selection.
-- System update policy.
-- Dry-run coordination.
-- Final status reporting.
+Do not silently add it to the feature registry or delete it without review.
 
-Feature modules own their assigned installation and configuration operations.
-
-These boundaries must remain explicit.
-
-2.5 Shared library ownership
+2.8 Shared library ownership
 
 Canonical shared-library path:
 
 "install-scripts/Global_functions.sh"
 
-The existing implementation must remain the single source of shared installation functions unless a separately reviewed architectural decision establishes a replacement.
+This remains the single source of shared installation functions.
 
-Previously identified inconsistent imports reference:
-
-"install-scripts/00-functions.sh"
-
-That path does not exist in the original inspected baseline.
-
-Affected modules identified during the review:
+Earlier inconsistent imports referencing "00-functions.sh" have been corrected in the reviewed integration modules, including:
 
 - "install-scripts/yay.sh"
 - "install-scripts/zsh.sh"
 - "install-scripts/zsh_pokemon.sh"
+- "install-scripts/dotfiles-main.sh"
 
-Required remediation:
+The remaining task is repository-wide verification of all shared-library consumers, including path resolution, failure propagation, and execution assumptions.
 
-- Update imports to "Global_functions.sh".
-- Verify all other shared-library consumers.
-- Confirm the library is loaded from the repository-relative path.
-- Verify execution permissions and error handling.
-- Test direct module execution where supported.
-- Remove obsolete references.
+Do not introduce a duplicate compatibility library.
 
-Do not create a duplicate compatibility library.
+2.9 Dotfiles integration architecture
 
-2.6 Dotfiles integration architecture
+The optional dotfiles integration uses:
 
-The dotfiles feature is an optional integration with:
-
-"https://github.com/hetfs/archdotfiles"
+"hetfs/archdotfiles" (https://github.com/hetfs/archdotfiles)
 
 The responsibilities are:
 
 Responsibility| Owner
 Install and verify chezmoi| Arch-Hyprland integration
-Initialize external configuration source| Arch-Hyprland integration
+Initialize the approved external source| Arch-Hyprland integration
 Verify repository origin| Arch-Hyprland integration
-Review pending changes| chezmoi workflow
-Maintain templates and dotfiles| archdotfiles
+Review proposed changes| User-controlled chezmoi workflow
+Maintain templates and dotfiles| "archdotfiles"
 Apply user configuration| Explicit user action
-Update external configuration| archdotfiles and user-controlled chezmoi workflow
+Maintain future dotfiles changes| "archdotfiles" and user-controlled chezmoi workflow
 
-The expected deployment workflow is:
+The integration must:
 
 1. Verify chezmoi availability.
 2. Initialize the approved external source when appropriate.
 3. Verify the source repository and origin.
-4. Display "chezmoi diff".
-5. Allow the user to inspect proposed changes.
-6. Require an explicit user decision before applying configuration.
+4. Preserve an existing chezmoi source.
+5. Display the proposed changes with "chezmoi diff".
+6. Leave configuration application to the user.
 
-The integration must not:
+It must not:
 
-- Copy configuration assets into Arch-Hyprland.
+- Copy dotfiles into Arch-Hyprland.
 - Replace an existing chezmoi source automatically.
 - Silently overwrite user configuration.
-- Automatically apply all external configuration.
-- Claim ownership of files maintained by archdotfiles.
-- Update and apply configuration in one implicit operation.
+- Automatically apply external configuration.
+- Claim ownership of resources maintained by "archdotfiles".
 
-For subsequent updates, the intended workflow is:
+The preferred update workflow is:
 
 "chezmoi git -- pull" → "chezmoi diff" → explicit "chezmoi apply" → verification.
 
-Avoid using "chezmoi update" as the default update workflow because it combines source updates and application.
+The "dots" option is registered but remains disabled in all three approved presets. Its registration does not establish production readiness.
 
-The "dots" feature remains optional and disabled by default in the default installation configuration.
-
-Its availability does not establish that deployment is fully verified.
-
-2.7 Terminal and desktop configuration
+2.10 Terminal and desktop configuration
 
 WezTerm is the active terminal emulator.
 
 The project must:
 
 - Treat WezTerm as the active terminal in relevant integration assets.
-- Review terminal references in Fastfetch and desktop configuration.
-- Identify remaining Kitty-specific configuration.
+- Review remaining Kitty-specific configuration.
 - Distinguish active dependencies from legacy assets.
 - Avoid deleting legacy files without a documented disposition.
 - Avoid maintaining duplicate user-level terminal configuration.
 
 WezTerm configuration belongs to "wezterm-config".
 
-Arch-Hyprland owns only the system installation and deployment integration necessary for the terminal to work.
+Arch-Hyprland owns the system installation and deployment integration required for the terminal to work.
 
-2.8 Fastfetch and Zsh integration
+2.11 Fastfetch and Zsh integration
 
 Fastfetch deployment must account for:
 
@@ -300,11 +320,9 @@ Fastfetch deployment must account for:
 - Pokémon colorscript dependencies.
 - Zsh startup behavior.
 
-The deployment workflow must not assume that every configuration asset is successfully installed.
+A failed or skipped optional deployment must not leave startup configuration referencing unavailable resources.
 
-When an optional configuration deployment fails or is skipped, subsequent startup configuration must not reference an unavailable resource.
-
-Zsh configuration remains an external configuration responsibility where managed through archdotfiles and shell-config.
+Zsh configuration remains the responsibility of the external configuration ecosystem where managed through "archdotfiles" and "shell-config".
 
 Arch-Hyprland owns package installation and the necessary integration.
 
@@ -374,7 +392,7 @@ A proposed implementation must never be described as a verified implementation.
 
 3.7 Test continuously
 
-- Establish CI early.
+- Maintain CI from the beginning of implementation.
 - Test failure paths.
 - Use controlled shell fixtures.
 - Use disposable virtual machines for privileged tests.
@@ -384,22 +402,24 @@ A proposed implementation must never be described as a verified implementation.
 
 4. Development Milestones
 
-Milestone| Name| Estimate| Status
+Effort estimates are relative planning estimates, not delivery commitments.
+
+Milestone| Name| Estimate| Current status
 M0| Repository baseline and architecture audit| M| In progress
-M1| CI bootstrap and baseline validation| M| Not started
-M2| Preset integrity and feature availability| S| Pending audit
+M1| CI bootstrap and baseline validation| M| In progress
+M2| Preset integrity and feature availability| S| In progress
 M3| Static shell audit and integration remediation| L| In progress
-M4| Preset schema and deterministic configuration loading| M| Not started
+M4| Preset schema and deterministic configuration loading| M| Pending
 M5| Installer safety and failure handling| XL| Not started
 M6| Hardware, display manager, and service reliability| L| Not started
 M7| Installation manifest and safe uninstallation| XL| Not started
-M8| Automated testing and dynamic verification| XL| Not started
+M8| Automated testing and dynamic verification| XL| In progress
 M9| Documentation and recovery| L| In progress
 M10| Release readiness| M| Not started
 
-Effort estimates are relative planning estimates, not delivery commitments.
+Milestone status describes engineering progress, not release readiness.
 
-Milestone status describes the engineering workflow, not release readiness.
+A milestone remains in progress until its acceptance criteria have supporting evidence.
 
 ---
 
@@ -409,13 +429,22 @@ M0 — Repository Baseline and Architecture Audit
 
 Objective: Establish a verified understanding of repository structure, implementation, and ownership.
 
-Scope:
+Completed groundwork:
 
-- Inventory all tracked files.
-- Identify every installer entry point.
+- Current repository revision identified.
+- Main installer and feature registry inspected.
+- Presets and shared library inspected.
+- Dotfiles integration reviewed.
+- CI workflow and existing tests inspected.
+- Architecture documents and repository configuration inspected.
+
+Remaining scope:
+
+- Complete the tracked-file inventory.
+- Map every installer entry point.
 - Map parent-to-child execution.
 - Map every preset key to its implementation.
-- Identify shared functions and callers.
+- Identify all shared-function consumers.
 - Review package and external dependencies.
 - Inspect configuration assets.
 - Identify missing, duplicated, obsolete, and disconnected resources.
@@ -439,7 +468,7 @@ Deliverables:
 Acceptance criteria:
 
 - Every installer entry point is identified.
-- Every feature has a verified implementation or an explicit limitation.
+- Every feature has a verified implementation or explicit limitation.
 - Shared library ownership is documented.
 - Every tracked shell script is inventoried.
 - Every tracked directory has a disposition.
@@ -448,25 +477,28 @@ Acceptance criteria:
 
 M1 — CI Bootstrap and Baseline Validation
 
-Objective: Establish automated validation before large-scale remediation.
+Objective: Establish reliable automated validation and remediate the existing CI failures.
 
-Introduce GitHub Actions for:
+Existing implementation:
 
-- Bash syntax validation.
-- ShellCheck.
-- Preset validation.
-- Documentation linting.
-- Whitespace and formatting validation.
-- Repository hygiene checks.
+- GitHub Actions workflow is present.
+- Bash syntax validation is implemented.
+- ShellCheck is implemented.
+- Preset regression tests are integrated.
+- Repository hygiene tests are integrated.
+- Markdown lint is integrated.
+- EditorConfig validation is integrated.
 
-Validation tools:
+Remaining scope:
 
-- "bash -n"
-- ShellCheck
-- Vale
-- "markdownlint-cli2"
-- EditorConfig checks.
-- Relevant configuration validators.
+- Fix preset validation failures.
+- Correct Markdown lint violations.
+- Verify EditorConfig validation after preceding steps pass.
+- Review test ordering and failure diagnostics.
+- Establish reproducible local validation commands.
+- Evaluate whether Vale should be integrated into CI.
+- Review workflow maintenance and dependency pinning.
+- Enable required branch checks only after stable operation.
 
 Requirements:
 
@@ -481,7 +513,7 @@ The HETFS documentation validation action is not a dependency until its source, 
 
 Acceptance criteria:
 
-- CI runs on pull requests.
+- All required CI jobs pass.
 - Validation commands are reproducible locally.
 - Third-party actions are pinned.
 - Legacy exceptions are documented.
@@ -491,6 +523,16 @@ M2 — Preset Integrity and Feature Availability
 
 Objective: Ensure presets accurately represent available and supported functionality.
 
+Immediate remediation:
+
+Correct the three approved preset files:
+
+- "presets/default.conf"
+- "presets/minimal.conf"
+- "presets/gaming.conf"
+
+Convert explanatory text and separators into comments without changing valid feature selections.
+
 Scope:
 
 - Review every preset.
@@ -499,27 +541,36 @@ Scope:
 - Correct inaccurate feature comments.
 - Review optional feature defaults.
 - Confirm "dots" remains disabled by default.
+- Resolve the AGS registration decision.
 - Preserve unrelated user selections.
 
-Important distinction:
+Current preset selections to preserve:
 
-The dotfiles feature is no longer classified as inherently unavailable. It is an optional integration with "archdotfiles".
+Feature| Default| Minimal| Gaming
+"nvidia"| OFF| OFF| OFF
+"nouveau"| OFF| OFF| OFF
+"input_group"| OFF| OFF| ON
+"sddm"| OFF| OFF| ON
+"sddm_theme"| OFF| OFF| ON
+"gtk_themes"| OFF| OFF| ON
+"bluetooth"| OFF| OFF| ON
+"thunar"| OFF| OFF| ON
+"quickshell"| OFF| OFF| ON
+"xdph"| OFF| ON| ON
+"zsh"| OFF| OFF| ON
+"pokemon"| OFF| OFF| OFF
+"rog"| OFF| OFF| OFF
+"dots"| OFF| OFF| OFF
 
-Preset remediation must reflect the actual implementation and user-selection policy.
-
-Requirements:
-
-- No preset silently enables unavailable features.
-- No preset claims functionality that its implementation cannot provide.
-- Optional features remain explicitly selectable.
-- The default installation remains conservative.
+The dotfiles feature is an optional integration, not an unavailable feature.
 
 Acceptance criteria:
 
-- All presets pass feature-availability validation.
+- All approved presets pass strict parser validation.
 - Comments match actual values.
 - Unrelated selections are preserved.
-- Dotfiles deployment remains optional.
+- Dotfiles deployment remains opt-in.
+- Every enabled feature maps to an available module.
 - Preset validation is automated.
 
 M3 — Static Shell Audit and Integration Remediation
@@ -539,22 +590,18 @@ Audit dimensions:
 9. Resource ownership.
 10. External dependencies.
 
-Every tracked ".sh" file must receive a review result.
-
-The original inventory contained 32 scripts. M3 must regenerate the inventory from the active Git revision rather than treating that number as permanent.
+The script inventory must be regenerated from the active Git revision. The original count of 32 scripts is historical, not a permanent inventory.
 
 M3.1 — Shared-library integration
 
-Priority remediation:
+- Verify all consumers use "Global_functions.sh".
+- Search tracked files for obsolete "00-functions.sh" references.
+- Validate repository-relative path resolution.
+- Review import failure handling.
+- Verify direct module execution assumptions.
+- Test failure propagation.
 
-- Correct "yay.sh" imports.
-- Correct "zsh.sh" imports.
-- Correct "zsh_pokemon.sh" imports.
-- Search all tracked files for obsolete "00-functions.sh" references.
-- Standardize imports on "Global_functions.sh".
-- Verify module execution and failure propagation.
-
-No duplicate compatibility library should be introduced.
+Do not create a duplicate compatibility library.
 
 M3.2 — Installer integration
 
@@ -571,7 +618,9 @@ Review:
 - Dotfiles integration.
 - Final-check behavior.
 
-M3.3 — Dotfiles integration review
+The parent installer owns orchestration. Feature modules own their assigned installation and configuration operations.
+
+M3.3 — Dotfiles integration
 
 Verify:
 
@@ -600,7 +649,21 @@ Review:
 
 Do not remove existing configuration assets solely because they reference a legacy component.
 
-M3.5 — Legacy script disposition
+M3.5 — AGS module disposition
+
+Review "install-scripts/ags.sh".
+
+Determine whether the module should be:
+
+- Registered as a supported optional feature.
+- Retained as an isolated, manually invoked module.
+- Deprecated under an approved removal plan.
+
+Any registration must include dependency validation, user selection, execution ordering, failure handling, and test coverage.
+
+The module's current lack of a dry-run implementation must be respected.
+
+M3.6 — Legacy script disposition
 
 Every script under "assets/hyprland-install/scripts/" must receive one disposition:
 
@@ -611,7 +674,7 @@ Every script under "assets/hyprland-install/scripts/" must receive one dispositi
 
 The legacy workflow must not be presented as part of the main installer unless integration is verified.
 
-M3.6 — Directory disposition
+M3.7 — Directory disposition
 
 Review:
 
@@ -621,10 +684,11 @@ Review:
 - "docs/"
 - "install-scripts/"
 - "presets/"
+- "tests/"
 
-Remove generated runtime logs from version control when confirmed safe.
+Generated runtime logs must remain outside version control when confirmed safe.
 
-Add appropriate ignore rules.
+Preserve the existing runtime-log ignore policy and hygiene tests.
 
 Do not introduce unsupported directory assumptions such as "src/" or "static/" without an approved architectural decision.
 
@@ -861,7 +925,7 @@ Review the integration among:
 
 - "zsh.sh"
 - "zsh_pokemon.sh"
-- "assets/.zshrc"
+- Existing Zsh assets
 - Fastfetch assets
 - External Pokémon colorscript dependencies
 - External shell configuration repositories
@@ -985,9 +1049,20 @@ M8 — Automated Testing and Dynamic Verification
 
 Objective: Establish automated tests for configuration, installation logic, idempotency, dry-run behavior, and recovery.
 
+Existing test foundation
+
+The repository currently contains:
+
+- "tests/test-preset-validation.sh"
+- "tests/test-repository-hygiene.sh"
+
+Both are integrated into CI. The preset test currently fails against the approved preset files. The repository-hygiene test is skipped when the earlier shell job fails.
+
+These tests must be corrected and executed successfully before their coverage is treated as established.
+
 Static validation
 
-Integrate:
+Integrate and maintain:
 
 - ShellCheck.
 - Bash syntax checks.
@@ -1109,36 +1184,27 @@ All documentation must follow:
 
 "docs/architecture/documents.md"
 
-Phase 1 — Documentation foundation
-
-Create and maintain:
-
-- "docs/README.md"
-- "docs/roadmap.md"
-- "docs/architecture/overview.md"
-- "docs/architecture/installer-flow.md"
-- "docs/architecture/feature-module-map.md"
-
-Use "feature-module-map.md" as the canonical feature mapping filename.
-
-Roadmap migration
-
-Migrate the canonical roadmap from:
+The canonical roadmap remains:
 
 "docs/architecture/roadmap.md"
 
-to:
+Do not create "docs/roadmap.md" or plan a roadmap migration.
 
-"docs/roadmap.md"
+Phase 1 — Documentation foundation
 
-Requirements:
+Maintain and complete:
 
-- Update internal references.
-- Update documentation navigation.
-- Update the documentation specification.
-- Preserve one canonical roadmap.
-- Remove the old roadmap only after reference migration is verified.
-- Update roadmap metadata.
+- "docs/architecture/documents.md"
+- "docs/architecture/roadmap.md"
+- "docs/architecture/overview.md"
+- "docs/architecture/installer-flow.md"
+- "docs/architecture/feature-module-map.md"
+- "docs/architecture/module-design.md"
+- "docs/development/engineering-findings.md"
+
+The last document remains a required deliverable and must be created in its approved location.
+
+Correct the documentation specification so that its canonical roadmap references, target directory structure, and navigation agree with the actual repository architecture.
 
 Phase 2 — User documentation
 
@@ -1183,21 +1249,49 @@ Document:
 - Release process.
 - Script audit findings and disposition.
 
+Documentation remediation
+
+The current documentation has structural and lint defects.
+
+The latest verified CI run reported 267 Markdown lint diagnostics across seven architecture documents:
+
+Document| Diagnostics
+"module-design.md"| 151
+"documents.md"| 33
+"installer-flow.md"| 24
+"TODO.md"| 19
+"feature-module-map.md"| 15
+"overview.md"| 13
+"roadmap.md"| 12
+Total| 267
+
+Remediation must correct the Markdown rather than weaken the lint rules.
+
+Required corrections include:
+
+- Use semantic headings instead of numbered pseudo-headings.
+- Convert pipe-separated pseudo-tables into Markdown tables.
+- Fence shell examples with the correct language.
+- Fence architecture diagrams appropriately.
+- Resolve duplicate headings and heading-spacing violations.
+- Correct stale documentation claims.
+- Resolve broken internal links.
+- Align documentation navigation with the canonical file locations.
+
+The README currently references documentation paths that are not present in the repository, including the proposed "docs/roadmap.md" and "docs/development/engineering-findings.md".
+
+Update those references to the approved structure. Do not create a second roadmap to satisfy a stale link.
+
 Recovery requirements
 
 Recovery procedures must reflect verified implementation behavior.
 
-NVIDIA recovery must account for installed drivers and kernel configuration.
-
-Nouveau recovery must restore project-managed configuration and regenerate initramfs.
-
-SDDM recovery must account for existing display-manager state.
-
-Package recovery must avoid partial upgrades.
-
-Backup restoration must validate both the target and backup contents.
-
-Dotfiles recovery must distinguish external configuration ownership from system installation ownership.
+- NVIDIA recovery must account for installed drivers and kernel configuration.
+- Nouveau recovery must restore project-managed configuration and regenerate initramfs.
+- SDDM recovery must account for existing display-manager state.
+- Package recovery must avoid partial upgrades.
+- Backup restoration must validate both the target and backup contents.
+- Dotfiles recovery must distinguish external configuration ownership from system installation ownership.
 
 Acceptance criteria:
 
@@ -1246,9 +1340,9 @@ A release is ready only when implementation, tests, documentation, and known lim
 
 Milestone| Dependency| Execution relationship
 M0| Starting point| Establishes repository scope and evidence
-M1| M0 validation scope| Can proceed alongside M2 and M3
-M2| M0 feature mapping| Can proceed independently
-M3| M0 inventory| Active implementation and static audit
+M1| M0 validation scope| CI remediation can proceed alongside M2 and M3
+M2| M0 feature mapping| Preset remediation is an immediate priority
+M3| M0 inventory| Static audit and integration remediation
 M4| M2 and relevant M3 findings| Follows preset remediation
 M5| M3 findings and M4 contracts| Establishes safety and dry-run contracts
 M6| M3 findings and M5 safety primitives| Depends on safety foundations
@@ -1261,7 +1355,7 @@ M10| All required milestones| Final release verification
 
 The following work can proceed concurrently:
 
-- CI bootstrap after M0 establishes validation scope.
+- CI remediation.
 - Preset remediation.
 - Static shell audit.
 - Documentation structure preparation.
@@ -1343,14 +1437,14 @@ The following work can proceed concurrently:
 8. Initial Risk Register
 
 Risk| Impact| Mitigation
-Shared-library path inconsistency| Modules fail before performing their work| Standardize imports on "Global_functions.sh"
-Dotfiles ownership confusion| User configuration may be duplicated or overwritten| Enforce archdotfiles ownership
+Preset parser incompatibility| Approved presets cannot load| Correct preset syntax without weakening parser validation
+CI failures| Defects can reach release| Remediate preset tests and Markdown lint
+Dotfiles ownership confusion| User configuration may be duplicated or overwritten| Enforce "archdotfiles" ownership
 Unsafe dotfiles application| Existing configuration may be replaced| Require explicit chezmoi application
 Incomplete dry-run support| Unexpected side effects| Define M5 contract and verify in M8
 Unsafe shell operations| System damage or data loss| Static audit and dynamic testing
-Missing CI| Defects can reach release| Establish M1
+AGS registry ambiguity| Module may be incorrectly treated as a supported feature| Establish explicit registration or isolation decision
 Legacy installer ambiguity| Duplicate or uncontrolled installation paths| M3 disposition decisions
-Tracked runtime logs| Repository pollution and possible disclosure| Repository hygiene remediation
 Incorrect package ownership| Uninstaller removes unrelated packages| Manifest evidence in M7
 Driver incompatibility| Failed graphical environment| Hardware checks and recovery in M6
 Display-manager conflict| Broken graphical login| Test detection and recovery
@@ -1376,35 +1470,42 @@ The following remain outside the roadmap unless separately approved:
 - Supporting unverified distributions or operating systems.
 - Rewriting every script solely for stylistic consistency.
 - Removing legacy assets without a documented disposition.
-- Maintaining or duplicating archdotfiles.
-- Maintaining shell-config, nvim-config, or wezterm-config configuration inside Arch-Hyprland.
+- Maintaining or duplicating "archdotfiles".
+- Maintaining "shell-config", "nvim-config", or "wezterm-config" configuration inside Arch-Hyprland.
 - Automatically applying external dotfiles.
 - Enabling destructive installation behavior without explicit user selection.
 
 ---
 
-10. Initial Implementation Sequence
+10. Revised Implementation Sequence
+
+The implementation sequence reflects the current repository state. Completed groundwork is not scheduled as new work.
 
 PR| Scope| Milestone
-PR 1| Verify repository baseline and publish engineering findings register| M0
-PR 2| Introduce CI bootstrap and static validation| M1
-PR 3| Revalidate preset selections and feature availability| M2
-PR 4| Audit all tracked shell scripts and repository directories| M3
-PR 5| Correct shared-library imports and integration inconsistencies| M3
-PR 6| Document current uninstaller behavior and legacy script disposition| M3
-PR 7| Verify dotfiles integration and external ownership boundaries| M3, M8
-PR 8| Review WezTerm, Fastfetch, and Zsh integration| M3, M6
-PR 9| Implement preset schema validation and deterministic loading| M4
-PR 10| Improve installer preflight, logging, backup, and failure handling| M5
-PR 11| Standardize and verify dry-run behavior| M5, M8
-PR 12| Improve driver, display-manager, and service reliability| M6
-PR 13| Design and implement manifest-backed resource tracking| M7
-PR 14| Migrate uninstaller to conservative manifest-aware behavior| M7
-PR 15| Complete unit, integration, and system verification| M8
-PR 16| Complete documentation and recovery guidance| M9
-PR 17| Perform release-readiness review| M10
+PR 1| Complete current baseline inventory and publish engineering findings| M0
+PR 2| Remediate approved preset syntax and preserve existing selections| M2
+PR 3| Resolve preset regression tests and verify repository hygiene tests| M1, M2, M8
+PR 4| Correct Markdown structure and resolve current lint diagnostics| M1, M9
+PR 5| Correct documentation specification, canonical roadmap references, and README links| M9
+PR 6| Complete feature registry and module availability audit, including AGS disposition| M2, M3
+PR 7| Complete tracked shell-script audit and repository directory disposition| M3
+PR 8| Verify shared-library imports and module integration| M3
+PR 9| Complete dotfiles integration and external ownership verification| M3, M8
+PR 10| Review WezTerm, Fastfetch, and Zsh integration| M3, M6
+PR 11| Document current uninstaller behavior and legacy script disposition| M3
+PR 12| Implement preset schema validation and deterministic loading| M4
+PR 13| Improve installer preflight, logging, backup, and failure handling| M5
+PR 14| Standardize and verify dry-run behavior| M5, M8
+PR 15| Improve driver, display-manager, and service reliability| M6
+PR 16| Design and implement manifest-backed resource tracking| M7
+PR 17| Migrate uninstaller to conservative manifest-aware behavior| M7
+PR 18| Complete unit, integration, and system verification| M8
+PR 19| Complete user documentation and recovery guidance| M9
+PR 20| Perform release-readiness review| M10
 
 A pull request may address multiple findings only when changes share a clear responsibility and can be independently reviewed and tested.
+
+Do not create duplicate tests for behavior already adequately covered.
 
 ---
 
@@ -1435,56 +1536,71 @@ A merged pull request alone does not establish milestone completion.
 
 12. Immediate Engineering Priorities
 
-The next implementation work should follow this order.
+The next implementation work must follow this order.
 
-Priority 1 — Shared-library integration
+Priority 1 — Restore preset validation
 
-Correct the inconsistent imports in:
+Correct:
 
-- "install-scripts/yay.sh"
-- "install-scripts/zsh.sh"
-- "install-scripts/zsh_pokemon.sh"
+- "presets/default.conf"
+- "presets/minimal.conf"
+- "presets/gaming.conf"
 
-Use the existing canonical "install-scripts/Global_functions.sh".
+Preserve existing feature selections. Convert explanatory content to comments and keep the parser strict.
 
-Verify every other caller before considering this issue resolved.
+Run "tests/test-preset-validation.sh" and resolve any additional failures it exposes.
 
-Priority 2 — Installer integration tests
+Priority 2 — Restore CI health
 
-Review the existing installer tests for contradictory expectations.
+After preset remediation:
 
-The tests must reflect the actual architecture:
+- Run the preset regression tests.
+- Run repository hygiene tests.
+- Correct all Markdown lint diagnostics.
+- Run EditorConfig validation.
+- Verify the complete workflow.
 
-- Parent installer owns orchestration.
-- Feature modules own their assigned operations.
-- Optional features are resolved through the registry.
-- Dotfiles deployment uses the external repository.
-- External configuration application remains user-controlled.
+Do not mark M1 complete until the workflow passes.
 
-Do not introduce duplicate tests for behavior already adequately covered.
+Priority 3 — Resolve documentation authority
 
-Priority 3 — Dotfiles integration verification
+Correct "docs/architecture/documents.md" so that:
 
-Verify:
+- "docs/architecture/roadmap.md" remains canonical.
+- No migration to "docs/roadmap.md" is planned.
+- The target documentation tree agrees with approved repository decisions.
+- Historical observations are distinguished from current findings.
 
-- "dots" registration.
-- "dotfiles-main.sh" execution.
-- chezmoi availability.
-- External repository identity.
-- Existing source handling.
-- Diff review.
-- Explicit application boundary.
-- Failure handling.
+Update README links to resolve against actual repository paths.
 
-Priority 4 — Complete M3 static audit
+Priority 4 — Complete the feature and module audit
 
-Continue reviewing remaining scripts and configuration assets.
+- Verify every feature registry entry.
+- Verify every registered module.
+- Resolve the AGS disposition.
+- Review dependencies and execution order.
+- Verify optional failure behavior.
 
-Record findings before changing unrelated files.
+Priority 5 — Complete M3 integration audit
 
-Priority 5 — Refresh engineering documentation
+- Verify all shared-library consumers.
+- Complete dotfiles integration review.
+- Audit Fastfetch, WezTerm, and Zsh integration.
+- Assign legacy script dispositions.
+- Complete directory disposition.
 
-Update the documentation specification, feature mapping, installer flow, findings register, and canonical roadmap consistently.
+Priority 6 — Establish the findings register
+
+Create "docs/development/engineering-findings.md" and record verified findings with revision references, severity, remediation, and verification status.
+
+Priority 7 — Continue safety and testing design
+
+After the current validation baseline is healthy:
+
+- Define the preset schema.
+- Design the installer safety primitives.
+- Establish controlled unit and integration fixtures.
+- Plan manifest lifecycle and uninstaller migration.
 
 ---
 
