@@ -1,4 +1,4 @@
 FileManager=Thunar
-TerminalEmulator=kitty
+TerminalEmulator=wezterm
 #WebBrowser=firefox
 #MailReader=evolution
