@@ -1,8 +1,10 @@
 HETFS Arch-Hyprland — Engineering Roadmap
 
-Version: 1.6
+Version: 1.7
 Status: Proposed
-Repository: "hetfs/Arch-hyprland"
+Repository: "hetfs/Arch-hyprland" (https://github.com/hetfs/Arch-hyprland)
+Baseline revision: "aab637cb8a3647626062c16daf4b6f2babdb591e"
+Baseline date: 2026-12-20
 Documentation specification: "docs/architecture/documents.md"
 Current roadmap: "docs/architecture/roadmap.md"
 Future canonical roadmap: "docs/roadmap.md"
@@ -18,208 +20,341 @@ The project aims to provide a predictable, maintainable, and safe installation p
 - Installs only features explicitly selected by the user.
 - Preserves existing system and user configuration wherever possible.
 - Uses modular installation scripts with clearly defined responsibilities.
-- Validates configuration and prerequisites before performing privileged operations.
+- Validates configuration and prerequisites before privileged operations.
 - Handles failures without leaving the system in an undocumented or misleading state.
-- Provides safe uninstallation based on verified resource ownership.
+- Provides conservative uninstallation based on verified resource ownership.
 - Maintains accurate documentation and automated validation.
+- Supports repeatable installation and recovery workflows.
 
 The installer does not install Arch Linux itself.
 
----
+2. Repository Baseline
 
-2. Current Repository Baseline
+2.1 Baseline and verification policy
 
-This section records the known implementation state. It distinguishes existing behavior from proposed improvements and unverified assumptions.
+This roadmap uses the repository's "main" branch at:
 
-The baseline reflects previous repository inspections. Every statement must be revalidated during M0 and supported by evidence in the engineering findings register.
+"aab637cb8a3647626062c16daf4b6f2babdb591e"
 
-Area| Current state| Outstanding concern| Verified in
-Default preset| Available| Requires continued validation| M0 findings register
-Minimal preset| Enables "dots=ON"| Referenced dotfiles installer is missing| M0 findings register
-Gaming preset| Enables "dots=ON"| Referenced dotfiles installer is missing| M0 findings register
-Dotfiles module| "install-scripts/dotfiles-main.sh" is absent| Preset selections cannot be fulfilled| M0 findings register
-Quickshell| Installer exists| Requires integration and failure-path review| M0 findings register
-AGS| Installer exists| Requires integration and failure-path review| M0 findings register
-Sudo preflight| "check_sudo()" and "sudo -v" are called early| Privilege boundaries and authorization requirements require review| M0 findings register
-Installer CLI| Help and preset selection are implemented| Do not document unverified options such as "--dry-run" or "--verbose"| M0 findings register
-Bootstrap| Validates Arch, installs Git if missing, clones or updates a clean checkout| Bootstrap modifies the system and may update repository files| M0 findings register
-Installer logs| Session logs use mode "0600"; cleanup best-effort targets files older than 30 days| Deterministic rotation and broader permission guarantees are not established| M0 findings register
-Uninstaller| Uses explicit package and directory allowlists| Not manifest-backed| M0 findings register
-Configuration backups| Backups are created under "~/.config-backups/" by default| Backup integrity and restoration require stronger guarantees| M0 findings register
-GitHub Actions| No ".github/workflows/" directory was found during the previous inspection| CI has not been established| M0 findings register
-Documentation specification| "docs/architecture/documents.md"| Planned documentation remains outstanding| M0 findings register
-Roadmap| "docs/architecture/roadmap.md"| Planned migration to "docs/roadmap.md"| M0 findings register
-Other directories| "src/" and "static/" were identified for further examination| Their purpose, ownership, and continued relevance are not established| M0 findings register
+The baseline was inspected on 2026-12-20.
 
-Evidence policy: The M0 findings register must record the inspected path, relevant line or section, repository revision, finding, and verification date. A statement in this roadmap does not constitute verification by itself.
+The inspection covered:
 
-2.1 Preset limitations
+- Repository tree and tracked files.
+- Main installer, bootstrap, and uninstaller.
+- All tracked shell scripts.
+- Preset files.
+- Shared installation functions.
+- Desktop configuration assets.
+- Fastfetch and Zsh configuration.
+- README and documentation specification.
+- Existing roadmap.
+- GitHub Actions and repository configuration.
 
-The current presets contain the following dotfiles selections:
+This inspection is a repository source review. It does not establish that ShellCheck, Bash syntax validation, runtime tests, or installation tests have passed.
 
-- "default.conf": "dots=OFF"
-- "minimal.conf": "dots=ON"
-- "gaming.conf": "dots=ON"
+M0 must convert these findings into a version-controlled evidence register. Each finding must include its repository revision, path, relevant function or line, verification date, severity, and disposition.
 
-Because "install-scripts/dotfiles-main.sh" is missing, the minimal and gaming presets cannot currently be considered fully functional.
+2.2 Verified repository inventory
 
-M2 addresses this limitation by disabling the unavailable feature in the affected presets while preserving all unrelated feature selections.
+Area| Verified state| Outstanding concern
+Main installer| "install.sh" exists| Requires complete execution-flow and failure-path audit
+Bootstrap| "auto-install.sh" exists| Installs Git when required and can update an existing checkout
+Main uninstaller| "uninstall.sh" exists| Uses allowlists rather than an installation manifest
+Shared functions| "install-scripts/Global_functions.sh" exists| Several modules reference a different, missing filename
+Core modules| Base, package, audio, font, Hyprland, and final-check modules exist| Require integration and static audit
+Optional modules| Hardware, display manager, themes, desktop utilities, and Zsh modules exist| Require feature-level verification
+Dotfiles| No "dotfiles-main.sh" exists| Presets still enable the unavailable feature
+Presets| Three preset files exist| Schema and feature availability need stronger validation
+Legacy installer| Four scripts exist under "assets/hyprland-install/scripts/"| Support and maintenance status are unresolved
+Fastfetch| Multiple configuration files and an image exist| Configuration compatibility and Pokémon integration require verification
+Zsh| ".zshrc" and ".zprofile" assets exist| Integration with optional Pokémon installation requires testing
+Thunar| GTK, Thunar, and XFCE configuration assets exist| Configuration ownership and special-character handling require review
+Documentation| README and two architecture documents exist| Planned documentation structure is incomplete
+CI| No ".github/workflows/" directory exists| Automated validation is not established
+Tests| No tracked automated test suite exists| Dynamic verification is not established
+Git configuration| ".gitignore" exists| Generated installer logs are not excluded
+Historical logs| A tracked file exists under "Install-Logs/"| Runtime logs should not be committed
+Branch protection| "main" is not protected| Required status checks are not enforced
+Additional directories| No "src/" or "static/" directory exists| Previous roadmap references are stale
 
-A future dotfiles implementation must satisfy the ownership, backup, restoration, and testing requirements established by M7 and M8 before the feature is enabled again.
+2.3 Main installer execution model
 
-2.2 Uninstaller limitations
+The main installer uses a registry-based feature model.
 
-The existing uninstaller uses explicit allowlists rather than an installation manifest.
+Current feature keys:
 
-Its currently identified capabilities include:
+- "nvidia"
+- "nouveau"
+- "input_group"
+- "sddm"
+- "sddm_theme"
+- "gtk_themes"
+- "bluetooth"
+- "thunar"
+- "quickshell"
+- "xdph"
+- "zsh"
+- "pokemon"
+- "rog"
+- "dots"
 
-- Interactive and command-line selection.
-- Package and configuration-directory selection.
-- "--list", "--dry-run", "--packages", "--directories", "--purge", and "--yes".
-- A single "pacman -Rns" package-removal transaction.
-- Configuration-directory backups by default.
-- Symlink checks.
+The core installation sequence is:
 
-It does not currently provide:
+1. "00-base.sh"
+2. "pacman.sh"
+3. Selected AUR helper installer
+4. "01-hypr-pkgs.sh"
+5. "pipewire.sh"
+6. "fonts.sh"
+7. "hyprland.sh"
+8. Selected optional feature modules
+9. Fastfetch asset installation
+10. "02-Final-Check.sh"
 
-- Verified package ownership through an installation manifest.
-- Reliable attribution of every installed package.
-- Automatic orphan removal.
-- Complete restoration of system-wide driver configuration.
-- Display-manager rollback.
-- Bootloader restoration.
-- Full transaction rollback.
+Optional modules are resolved through the "OPTION_SCRIPTS" registry in "install.sh".
 
-These capabilities must not be implied by the existing implementation or documentation.
+The parent installer owns orchestration, logging, user interaction, system update policy, and final status reporting. Feature modules own their respective installation and configuration operations.
 
-M3 must verify and document the current behavior and limitations before the manifest-backed migration in M7 begins.
+2.4 Confirmed feature-to-module mapping
 
-2.3 Bootstrap behavior
+Feature| Implementation
+NVIDIA| "nvidia.sh"
+Nouveau blacklist| "nvidia_nouveau.sh"
+Input group| "InputGroup.sh"
+SDDM| "sddm.sh"
+SDDM theme| "sddm_theme.sh"
+GTK themes| "gtk_themes.sh"
+Bluetooth| "bluetooth.sh"
+Thunar| "thunar.sh", "thunar_default.sh"
+Quickshell| "quickshell.sh"
+XDG portals| "xdph.sh"
+Zsh| "zsh.sh"
+Pokémon colorscripts| "zsh_pokemon.sh"
+ASUS ROG| "rog.sh"
+Dotfiles| "dotfiles-main.sh" — missing
 
-The bootstrap script is not read-only.
+A preset key is not proof that its feature is available. Availability must be determined from the actual module mapping and the module's verified implementation.
 
-Its currently identified behavior includes:
+2.5 Shared library inconsistency
 
-- Validating the operating system.
-- Installing Git when required.
-- Cloning the repository when absent.
-- Updating an existing clean checkout.
-- Refusing to update a checkout containing local modifications or untracked files.
-- Launching the main installer.
+The tracked shared library is:
 
-Bootstrap responsibilities must remain distinct from the main installer's responsibilities.
+"install-scripts/Global_functions.sh"
 
-M5 establishes the installation trust policy. The primary installation instructions will use a manual clone-and-review workflow. Bootstrap convenience will remain available only as an explicit opt-in.
+The current repository also contains references to:
+
+"install-scripts/00-functions.sh"
+
+The latter file does not exist in the inspected revision.
+
+The inconsistent references affect:
+
+- "install-scripts/yay.sh"
+- "install-scripts/zsh.sh"
+- "install-scripts/zsh_pokemon.sh"
+
+The project must establish one canonical shared-library path and update every caller consistently. The intended canonical path is "install-scripts/00-functions.sh"; the existing library and all references must be migrated together. No module should depend on a compatibility file that does not exist.
+
+2.6 Preset limitations
+
+Current dotfiles selections:
+
+Preset| Current value| Availability
+"default.conf"| "dots=OFF"| Safe default
+"minimal.conf"| "dots=ON"| Unavailable module
+"gaming.conf"| "dots=ON"| Unavailable module
+
+The main installer currently checks whether selected feature scripts are available and disables unavailable options.
+
+This runtime constraint prevents the missing module from being executed, but it does not make the presets accurate or fully functional.
+
+M2 must set "dots=OFF" in "minimal.conf" and "gaming.conf", preserving all unrelated selections.
+
+2.7 Dry-run behavior
+
+The main installer supports "--dry-run".
+
+The current registered dry-run modules are:
+
+- "nvidia.sh"
+- "nvidia_nouveau.sh"
+
+Other modules are skipped by the parent installer when dry-run is active. The installer also creates logging infrastructure, which is an explicitly documented exception to its otherwise read-only behavior.
+
+The existence of a "--dry-run" argument in an individual script is not proof that the script is safe to execute in dry-run mode.
+
+M5 defines the normative dry-run contract. M8 verifies it.
+
+2.8 Current uninstaller limitations
+
+The main uninstaller uses explicit package and configuration-directory allowlists.
+
+Its implemented interface includes:
+
+- "--list"
+- "--dry-run"
+- "--packages"
+- "--directories"
+- "--purge"
+- "--yes"
+
+The implementation:
+
+- Calculates a package-removal plan before execution.
+- Removes selected packages in a pacman transaction.
+- Uses configuration-directory backups by default.
+- Supports permanent configuration deletion through "--purge".
+- Rejects selected symbolic-link targets.
+- Verifies resulting package state.
+
+It is not manifest-backed.
+
+The project must not imply that it can reliably attribute every installed package, restore all system configuration, roll back bootloader changes, or reverse every completed installation operation.
+
+The "pacman -Rns" transaction uses pacman's dependency-resolution behavior. This must be distinguished from a separate global orphan-removal operation.
+
+2.9 Bootstrap behavior
+
+"auto-install.sh" is an optional convenience entry point.
+
+It can:
+
+- Validate the environment.
+- Install Git when required.
+- Clone the repository.
+- Update an existing clean checkout.
+- Launch the main installer.
+
+It modifies the system when Git installation is necessary and can update repository files.
+
+The primary installation method must remain manual clone-and-review. Bootstrap must be presented as an explicit convenience method.
+
+2.10 Repository and documentation gaps
+
+The inspected repository does not currently contain:
+
+- ".github/workflows/"
+- A tracked automated test suite
+- "docs/README.md"
+- "docs/roadmap.md"
+- The complete documentation structure described in the documentation specification
+- "src/"
+- "static/"
+
+The documentation specification uses "docs/architecture/feature-module-map.md" as the intended architecture document, while the roadmap has also referenced "feature-map.md". The project must select one canonical filename and use it consistently.
+
+The ".gitignore" contains general Node.js and Docusaurus-related exclusions, but no corresponding documentation build configuration or package manifest was found in the inspected tree. A documentation framework must not be assumed from ignore patterns alone.
 
 ---
 
 3. Engineering Principles
 
-These principles govern implementation decisions across all milestones.
+3.1 Preserve the modular architecture
 
-3.1 Preserve existing architecture
-
-- Maintain the modular installer structure.
-- Avoid unnecessary repository restructuring.
-- Keep feature modules responsible for feature-specific operations.
-- Keep shared operations in appropriate common modules.
-- Avoid duplicate implementations of existing functionality.
+- Keep the main installer responsible for orchestration.
+- Keep feature modules focused on their assigned responsibilities.
+- Maintain one shared implementation for common package operations.
+- Avoid duplicate package, logging, and privilege-management logic.
+- Do not restructure the repository without a documented architectural reason.
 
 3.2 Fail safely
 
-- Validate prerequisites before making changes.
-- Use explicit error handling.
+- Validate prerequisites before performing changes.
 - Propagate meaningful exit codes.
 - Stop dependent operations after critical failures.
-- Avoid silently continuing after unsuccessful privileged operations.
+- Never report success when required operations fail.
+- Preserve the original failure status when cleanup also fails.
 
 3.3 Preserve user state
 
-- Do not overwrite existing configuration without a defined ownership policy.
-- Back up user-owned configuration when modification is required and the ownership policy permits it.
-- Do not remove resources merely because their names resemble project-managed resources.
-- Avoid destructive cleanup outside the selected feature's scope.
+- Never overwrite user configuration without a defined policy.
+- Preserve unknown resources.
+- Validate paths and symbolic links before modifying files.
+- Use backups where the ownership policy requires them.
+- Do not delete resources merely because their names resemble project-managed resources.
 
-3.4 Establish clear ownership
+3.4 Establish resource ownership
 
-Every managed resource must have a defined ownership policy.
-
-The project must distinguish between:
+Distinguish between:
 
 - Project-owned files.
-- Installer-managed configuration.
-- User-owned configuration.
+- Installer-created files.
+- Installer-modified files.
+- Existing user-owned files.
 - Shared system resources.
-- Resources whose ownership cannot be verified.
+- Resources with uncertain ownership.
 
-Unknown ownership must be treated conservatively. The installer must preserve resources when there is insufficient evidence to establish that it owns them.
+Unknown ownership must be treated conservatively.
 
-M7 defines the manifest-backed implementation of this policy.
+3.5 Keep configuration data-only
 
-3.5 Keep presets data-only
-
-- Presets must use the documented "KEY=ON|OFF" format.
-- Never source or evaluate preset files.
-- Validate keys and values before execution.
-- Reject unknown or malformed configuration.
+- Presets must never be sourced or evaluated.
+- Validate every key and value.
+- Reject unknown configuration.
 - Do not silently enable unavailable features.
-
-M4 establishes the complete schema and configuration-loading contract.
+- Resolve configuration deterministically.
 
 3.6 Verify before documenting
 
-- Documentation must describe verified implementation behavior.
-- Do not document planned options as implemented.
-- Do not promise rollback where only partial cleanup exists.
-- Do not describe an operation as safe without corresponding validation.
-- Update documentation whenever implementation behavior changes.
+Documentation must describe verified behavior.
+
+Do not:
+
+- Document planned options as implemented.
+- Promise rollback where only partial cleanup exists.
+- Claim dry-run safety without dynamic evidence.
+- Describe hardware as supported without compatibility evidence.
+- Present an unavailable feature as operational.
 
 3.7 Test continuously
 
-- Introduce automated checks early.
+- Establish CI early.
 - Test failure paths as well as successful execution.
-- Prefer isolated test environments.
-- Validate privileged operations using controlled fixtures and virtual machines.
-- Keep static analysis and dynamic testing within their defined scopes.
+- Use controlled fixtures for shell-level tests.
+- Use disposable virtual machines for privileged system tests.
+- Keep static inspection separate from dynamic verification.
 
 ---
 
 4. Development Milestones
 
-Milestone identifiers are unique and sequential. Each milestone has a defined objective, scope, deliverables, and acceptance criteria.
+Milestone| Name| Estimate| Current status
+M0| Repository baseline and architecture audit| M| In progress
+M1| CI bootstrap and baseline validation| M| Not started
+M2| Preset baseline remediation| S| Not started
+M3| Static shell script audit and remediation| L| Not started
+M4| Preset integrity and configuration loading| M| Not started
+M5| Installer safety and failure handling| XL| Not started
+M6| Hardware, display manager, and service reliability| L| Not started
+M7| Installation manifest and safe uninstallation| XL| Not started
+M8| Automated testing and dynamic verification| XL| Not started
+M9| Documentation and recovery| L| Not started
+M10| Release readiness| M| Not started
 
 Effort estimates are relative planning estimates, not delivery commitments.
 
-Milestone| Name| Estimate| Estimate rationale
-M0| Repository baseline and architecture audit| M| Requires repository-wide inspection and evidence collection
-M1| CI bootstrap and baseline validation| M| Requires workflow setup and initial validation configuration
-M2| Preset baseline remediation| S| Limited to correcting unavailable preset selections
-M3| Static shell script audit and remediation planning| L| Covers all tracked shell scripts and related directory disposition
-M4| Preset integrity and configuration loading| M| Requires schema, validation, and deterministic resolution
-M5| Installer safety and failure handling| XL| Requires cross-cutting changes to privileged operations and failure behavior
-M6| Hardware, display manager, and service reliability| L| Requires hardware and system-service testing
-M7| Installation manifest and safe uninstallation| XL| Requires ownership design, transaction tracking, and migration
-M8| Automated testing and dynamic verification| XL| Requires test fixtures and isolated system-level testing
-M9| Documentation and recovery| L| Requires implementation-based documentation across the project
-M10| Release readiness| M| Requires complete validation and release preparation
+M0 source inspection has begun, but the milestone is not complete until the evidence register and acceptance criteria are satisfied.
 
 ---
 
 M0 — Repository Baseline and Architecture Audit
 
-Objective: Establish a verified understanding of the repository before making structural or behavioral changes.
+Objective: Establish a verified understanding of the repository before structural or behavioral changes.
 
 Scope
 
-- Inspect the repository structure.
-- Identify installer entry points and execution flow.
-- Map feature modules to preset options.
-- Identify shared functions and their responsibilities.
-- Review configuration files and external dependencies.
-- Identify missing, duplicate, obsolete, or disconnected modules.
-- Compare current documentation with actual implementation.
-- Identify existing defects and technical debt.
-- Identify directories whose purpose or ownership is unclear.
+- Inventory all tracked files.
+- Identify every installer entry point.
+- Map parent-to-child execution.
+- Map every preset option to its module.
+- Identify shared functions and callers.
+- Review package and external dependencies.
+- Inspect all configuration assets.
+- Identify missing, duplicated, obsolete, and disconnected resources.
+- Compare documentation with implementation.
+- Identify security and reliability risks.
+- Record repository directories and their ownership.
 
 Deliverables
 
@@ -227,124 +362,121 @@ Deliverables
 - Installer execution-flow map.
 - Feature-to-module mapping.
 - Dependency inventory.
+- Script inventory.
 - Initial engineering findings register.
 - Documentation gap inventory.
-- Directory inventory.
+- Directory disposition register.
+- Initial risk register.
+
+The evidence register should be maintained as a version-controlled engineering document, proposed location:
+
+"docs/development/engineering-findings.md"
 
 Acceptance criteria
 
 - Every installer entry point is identified.
-- Every preset option has an identified implementation or an explicit missing-feature record.
-- Shared responsibilities are documented.
-- Existing limitations are recorded.
-- Directory purposes are identified or explicitly marked unresolved.
-- Baseline findings include supporting evidence and the inspected repository revision.
+- Every preset option has an implementation or an explicit missing-feature record.
+- Shared library ownership and API are documented.
+- Every tracked shell script is inventoried.
+- Every repository directory has a disposition or unresolved status.
+- Findings reference the inspected revision.
+- Static and dynamic verification are clearly distinguished.
 - No architectural changes are made solely on assumptions.
 
 ---
 
 M1 — CI Bootstrap and Baseline Validation
 
-Objective: Establish the initial automated validation foundation.
+Objective: Establish automated validation before large-scale remediation.
 
-M1 depends on the repository validation scope and script inventory established in M0. It does not depend on completing the findings register or the static audit in M3.
+M1 depends on the validation scope and repository inventory established by M0. It can proceed alongside M2 and M3.
 
 Scope
 
-- Introduce GitHub Actions.
-- Establish a basic shell validation workflow.
-- Define supported shell and Bash version requirements.
-- Introduce ShellCheck for the approved script scope.
-- Introduce formatting and whitespace checks where appropriate.
-- Validate repository documentation using the approved documentation toolchain.
-- Establish a controlled baseline for existing findings.
+Introduce GitHub Actions for:
+
+- Bash syntax validation.
+- ShellCheck.
+- Documentation linting.
+- Whitespace and formatting validation.
+- Preset configuration validation.
+- Repository hygiene checks.
 
 Validation tools
 
-- ShellCheck.
-- "bash -n".
-- Vale.
-- "markdownlint-cli2".
-- EditorConfig checks.
+- "bash -n"
+- ShellCheck
+- Vale
+- "markdownlint-cli2"
+- EditorConfig checks
+- Relevant configuration validators
 
-The HETFS documentation validation action is not a dependency for this milestone. It may be introduced later only if its source, ownership, maintenance responsibility, and validation contract are explicitly established.
+The HETFS documentation validation action is not a dependency. Introduce it only after its source, ownership, maintenance responsibility, and validation contract are established.
+
+Requirements
+
+- Use least-privilege workflow permissions.
+- Pin third-party actions to reviewed commit SHAs.
+- Separate existing baseline findings from newly introduced failures.
+- Avoid allowing unrelated legacy defects to block all development.
+- Produce actionable validation output.
+- Run workflows on pull requests.
+
+Branch protection and required status checks should be enabled after workflows run consistently and their checks are stable.
 
 Acceptance criteria
 
-- CI workflows run on pull requests.
-- Workflow permissions follow the principle of least privilege.
-- Third-party actions are pinned to reviewed commit SHAs.
-- Existing baseline findings are distinguished from newly introduced defects.
-- CI does not block unrelated work because of undocumented legacy findings.
-- Required branch protection checks are enabled only after the corresponding workflows run consistently and pass.
-- Validation results are reproducible and provide actionable failure information.
+- CI runs on pull requests.
+- Every approved validation command is reproducible locally.
+- Workflow permissions follow least privilege.
+- Third-party actions are pinned.
+- Legacy exceptions are documented.
+- New defects are distinguishable from existing findings.
+- Required branch checks are enabled only after successful validation.
 
 ---
 
 M2 — Preset Baseline Remediation
 
-Objective: Ensure every available preset references only features that have an available implementation.
+Objective: Ensure presets do not enable unavailable features.
 
 Scope
 
-- Inspect the existing preset files.
-- Confirm the unavailable dotfiles selections.
-- Set "dots=OFF" in affected presets.
+- Set "dots=OFF" in "presets/minimal.conf".
+- Set "dots=OFF" in "presets/gaming.conf".
 - Preserve unrelated feature selections.
-- Record the missing dotfiles implementation as a baseline limitation.
+- Correct preset comments that claim dotfiles are enabled.
+- Record the missing dotfiles module as an outstanding limitation.
 
-Dotfiles decision
+Decision
 
-Selected approach: Option B — Disable the unavailable feature.
+The unavailable dotfiles feature remains disabled.
 
-- Set "dots=OFF" in "minimal.conf".
-- Set "dots=OFF" in "gaming.conf".
-- Preserve all unrelated feature selections.
-- Document that dotfiles support is not currently available.
-- Do not create a placeholder installer.
-- Do not enable the feature until its ownership, backup, restoration, and testing requirements are satisfied.
+Do not create a placeholder installer or silently replace the missing feature with another installation method.
 
-M2 is limited to the immediate baseline correction. The permanent preset schema, validation rules, and configuration-loading architecture belong to M4.
-
-A future dotfiles implementation must be planned as separate feature work after M7 establishes ownership requirements and M8 establishes the required test coverage.
+A future dotfiles implementation must follow the ownership, backup, restoration, and testing requirements established by M7 and M8.
 
 Acceptance criteria
 
-- The unavailable dotfiles selections are disabled in the affected presets.
-- Unrelated preset selections remain unchanged.
-- No preset references the missing dotfiles installer as an enabled feature.
-- The missing feature is recorded in the engineering findings register.
-- The existing preset structure is preserved pending M4.
-- The dotfiles feature remains disabled until its ownership and testing requirements are satisfied.
+- All presets reference only available features as enabled.
+- Unrelated selections remain unchanged.
+- Preset comments match their actual values.
+- The missing feature is recorded in the findings register.
+- No placeholder implementation is introduced.
 
 ---
 
-M3 — Static Shell Script Audit and Remediation Planning
+M3 — Static Shell Script Audit and Remediation
 
-Objective: Complete a repository-wide static audit of shell scripts and establish an evidence-based remediation plan.
-
-M3 covers source inspection, execution-flow tracing, dependency analysis, and static checks. It does not claim to complete dynamic idempotency or dry-run verification. Those activities belong to M8.
+Objective: Complete a repository-wide static audit and assign every finding to an implementation milestone.
 
 3.1 Audit scope
 
-Review every tracked ".sh" file, including:
+Review every tracked ".sh" file.
 
-- Root installer and bootstrap scripts.
-- Root uninstaller.
-- Main installation modules.
-- Shared functions.
-- Feature installers.
-- Hardware and driver scripts.
-- Theme and configuration scripts.
-- Bundled legacy scripts under "assets/".
+The current inventory contains 32 scripts.
 
-Revalidate the script inventory against the current repository before starting the audit.
-
-3.2 Script inventory
-
-The previous inspection identified 32 shell scripts.
-
-Location| Scripts
+Location| Files
 Repository root| "install.sh", "auto-install.sh", "uninstall.sh"
 "install-scripts/"| "00-base.sh", "01-hypr-pkgs.sh", "02-Final-Check.sh", "Global_functions.sh", "InputGroup.sh"
 "install-scripts/"| "ags.sh", "bluetooth.sh", "fonts.sh", "gtk_themes.sh", "hyprland.sh", "nvidia.sh"
@@ -353,359 +485,305 @@ Repository root| "install.sh", "auto-install.sh", "uninstall.sh"
 "install-scripts/"| "zsh.sh", "zsh_pokemon.sh"
 "assets/hyprland-install/scripts/"| "actions.sh", "install-hyprland.sh", "install-hyprland-git.sh", "uninstall.sh"
 
-This is a baseline inventory, not a permanent count. Newly added, renamed, or removed scripts must be reflected in the audit register.
+This is a revision-specific inventory. M3 must regenerate it from tracked repository files.
 
-3.3 Static audit dimensions
+3.2 Audit dimensions
 
 A. Execution flow and integration
 
-- Confirm script entry points.
-- Trace parent-to-child invocation.
+- Validate parent-to-child execution.
 - Verify argument forwarding.
-- Validate execution order and dependencies.
-- Identify scripts that are present but disconnected.
+- Confirm execution order.
+- Verify required module availability.
+- Identify disconnected modules.
 - Identify duplicated responsibilities.
 
 B. Privilege and security
 
 - Review "sudo" usage.
-- Identify commands that require root privileges.
-- Check privileged file writes.
-- Inspect downloaded scripts and external resources.
-- Validate archive extraction and temporary-file handling.
-- Check unsafe variable expansion and command construction.
-- Identify operations that could affect unrelated system resources.
+- Identify privileged file operations.
+- Review downloaded resources.
+- Validate archive extraction.
+- Inspect temporary-file handling.
+- Check path validation and symbolic-link handling.
+- Identify unintended system-wide side effects.
 
 C. Error handling
 
-- Review command failure propagation.
-- Inspect "set -e", "set -u", and "pipefail" usage.
-- Validate function and subshell exit statuses.
-- Inspect background process handling.
-- Identify critical operations that do not stop dependent execution.
-- Review cleanup paths visible through source inspection.
+- Review "set -e", "set -u", and "pipefail".
+- Inspect pipelines and subshells.
+- Validate command status propagation.
+- Review background processes.
+- Inspect cleanup and trap behavior.
+- Identify failures that allow dependent operations to continue.
 
-Dynamic failure-path verification is deferred to M8.
+D. Filesystem and configuration
 
-D. Filesystem and configuration management
-
-- Identify files created, modified, and removed.
-- Review existing configuration handling.
-- Inspect backup behavior.
-- Check symlink and path handling.
+- Identify every created, modified, and deleted path.
+- Review backup and restoration behavior.
+- Inspect configuration ownership.
+- Validate destination paths.
+- Identify configuration collisions.
 - Review temporary directories and cleanup.
-- Verify that operations are scoped to their intended targets.
 
 E. Package management
 
-- Review "pacman" usage.
-- Check package synchronization and upgrade behavior.
-- Review AUR helper installation and execution.
-- Inspect package installation failure handling.
-- Identify unsafe or unnecessary cache cleanup.
-- Confirm that package operations follow the project's package-management policy.
+- Review pacman operations.
+- Identify package synchronization and upgrade behavior.
+- Review AUR helper installation.
+- Verify package availability checks.
+- Inspect package ownership assumptions.
+- Review package removal and cache cleanup.
 
-F. Idempotency and recovery design
+F. Idempotency and recovery
 
-- Inspect scripts for repeated-configuration risks.
-- Identify operations that may create duplicate entries.
-- Identify assumptions about existing files and directories.
-- Inspect declared recovery behavior.
-- Record operations that appear unsafe to repeat.
+- Identify repeated-configuration risks.
+- Detect duplicate configuration entries.
+- Inspect backup collision handling.
+- Review recovery behavior.
+- Identify operations that are unsafe to repeat.
 
-Actual repeated-execution verification is deferred to M8.
+Dynamic idempotency verification belongs to M8.
 
-G. Dry-run capability inventory
+G. Dry-run inventory
 
-- Identify scripts that accept "--dry-run".
-- Record scripts that do not accept it.
-- Record whether help text advertises dry-run support.
-- Identify where dry-run behavior appears to be implemented.
-- Record apparent side-effect risks for later testing.
+For every script, record:
 
-This inventory does not establish that a script's dry-run implementation is correct. M5 defines the normative contract, and M8 verifies compliance.
+- Whether "--dry-run" is accepted.
+- Whether help advertises it.
+- Whether persistent operations are gated.
+- Whether temporary files are created.
+- Whether privileged operations are skipped.
+- Whether output distinguishes planned operations from completed operations.
 
-H. In-script documentation and maintainability
+This inventory does not establish dry-run correctness.
+
+H. Maintainability
 
 - Review script headers.
-- Review usage strings and help output definitions.
-- Inspect inline comments.
-- Identify dead code and obsolete references.
-- Review naming and function boundaries.
-- Record external documentation mismatches as findings.
+- Review help output.
+- Identify obsolete references.
+- Inspect naming conventions.
+- Identify dead code.
+- Review function boundaries.
+- Record documentation mismatches.
 
-M3 owns in-script documentation findings. External documentation corrections belong to M9.
+3.3 Priority findings
 
-3.4 Audit order
+The initial repository review identifies these areas for the audit:
 
-1. Main installer and bootstrap.
-2. Shared functions.
-3. Base installation and final verification.
-4. Main uninstaller.
-5. NVIDIA and Nouveau configuration.
-6. SDDM and SDDM theme installation.
-7. Package management and AUR helpers.
-8. Desktop and feature installers.
-9. Zsh and Pokémon configuration.
-10. Bundled legacy scripts.
+1. Missing dotfiles implementation and incorrect preset selections.
+2. Inconsistent shared-library filenames.
+3. Incomplete dry-run coverage.
+4. Legacy installer support and isolation.
+5. Tracked historical installation logs.
+6. Documentation path and filename inconsistencies.
+7. Installer and module responsibility boundaries.
+8. Backup and cleanup behavior.
+9. Hardware-specific system configuration.
+10. Configuration assets and external dependencies.
 
-Audit order reflects dependencies and the need to understand shared foundations first.
+3.4 Legacy script disposition
 
-Remediation order is determined by severity and risk, not audit order. A critical defect discovered in a later audit target must be addressed before a lower-severity issue discovered earlier.
-
-3.5 Findings classification
-
-Severity| Meaning| Required response
-Critical| Immediate risk of system damage, security compromise, or destructive unintended behavior| Block release and remediate before dependent work
-High| Significant reliability, security, or data-preservation defect| Prioritize remediation within the responsible milestone
-Medium| Functional defect, weak validation, or maintainability risk| Assign to an implementation milestone
-Low| Minor consistency, documentation, or style issue| Resolve when practical
-Informational| Design observation or improvement opportunity| Record without requiring immediate changes
-
-Each finding must include:
-
-- Script or directory path.
-- Relevant function, line, or operation.
-- Description of the issue.
-- Severity.
-- Reproduction information or static evidence.
-- Expected behavior.
-- Recommended correction.
-- Affected milestone.
-- Verification method.
-- Resolution status.
-
-Informational findings do not block release. They remain in the findings register and may be deferred indefinitely or closed as by design, provided the rationale is recorded.
-
-3.6 Legacy script and directory disposition
-
-Every script under "assets/hyprland-install/scripts/" must receive an explicit disposition:
+Every script under "assets/hyprland-install/scripts/" must receive one disposition:
 
 - Supported.
 - Retained but isolated.
 - Deprecated.
 - Scheduled for removal.
 
-The audit must also examine non-script directories whose purpose is unclear, including:
+The separate legacy workflow must not be presented as part of the main installer unless its integration is verified.
 
-- "src/"
-- "static/"
-- Any other directory not referenced by the installer, scripts, or documentation.
+3.5 Directory disposition
 
-Each directory must receive one disposition:
+Review every tracked directory.
 
-- Retain.
-- Remove.
-- Document.
+The previous roadmap's references to "src/" and "static/" must be removed unless those directories are introduced later.
 
-Removal requires evidence that the directory is unused and that no supported workflow depends on it. Do not remove legacy assets based solely on their location or apparent age.
+The audit must also review:
 
-3.7 Baseline uninstaller documentation
+- "Install-Logs/"
+- "assets/"
+- "assets/hyprland-install/"
+- "docs/"
+- "install-scripts/"
+- "presets/"
 
-Verify and publish the current uninstaller behavior and limitations recorded in Section 2.2.
+Runtime logs must not be treated as source assets. Add appropriate ignore rules and remove generated logs from version control when confirmed safe.
 
-The documentation must accurately cover:
+3.6 Acceptance criteria
 
-- Supported command-line options.
-- Package and directory selection behavior.
-- Backup behavior.
-- Symlink handling.
-- Current package-removal behavior.
-- Known limitations.
-- Unsupported operations.
-- Recovery expectations and limitations.
-
-This documentation must be incorporated into the project's designated uninstallation documentation before M7 begins the manifest-backed migration.
-
-It must describe the current implementation, not the proposed manifest design.
-
-3.8 Deliverables
-
-- Verified ".sh" file inventory.
-- Script-by-script static audit register.
-- Severity-ranked findings.
-- Dependency and execution-flow findings.
-- Security and destructive-operation findings.
-- Dry-run capability inventory.
-- Static idempotency and recovery findings.
-- Legacy script disposition register.
-- Non-script directory disposition register.
-- Current uninstaller limitations documentation.
-- Remediation assignments by milestone.
-- Dynamic verification plan for M8.
-
-3.9 Acceptance criteria
-
-- Every tracked shell script has a documented static review result.
-- Every relevant non-script directory has a recorded disposition.
-- Critical findings are resolved before dependent work proceeds.
-- High-severity findings have explicit remediation assignments and release impact.
-- All other findings have an owner or milestone assignment.
-- Retained scripts have documented responsibilities.
-- Legacy scripts have explicit dispositions.
-- The current uninstaller's behavior and limitations are documented.
-- Static checks pass for the approved scope, or remaining baseline exceptions are explicitly recorded.
-- No dynamic verification is claimed without an actual test result.
+- All 32 baseline scripts receive a static review result.
+- Every finding has severity and milestone assignment.
+- Shared-library references are consistent.
+- Every legacy script has a disposition.
+- Every directory has a recorded disposition.
+- Dry-run capability is inventoried.
+- The current uninstaller's behavior is documented.
+- No dynamic verification is claimed without test evidence.
 
 ---
 
 M4 — Preset Integrity and Configuration Loading
 
-Objective: Establish a reliable, deterministic, and secure configuration-loading system.
+Objective: Establish deterministic and secure preset loading.
 
 Scope
 
-- Define the preset schema.
-- Validate preset keys and values.
-- Reject malformed input.
+- Define the complete preset schema.
+- Validate every supported key.
+- Validate "ON" and "OFF" values.
+- Reject malformed entries.
+- Reject duplicate keys.
+- Reject unknown keys.
 - Reject unsupported feature selections.
-- Prevent arbitrary code execution through configuration loading.
-- Establish clear precedence between defaults, presets, and explicit user selections.
-- Improve configuration diagnostics.
+- Define configuration precedence.
+- Improve error reporting.
 
 Requirements
 
-- Preset files remain data-only.
-- No "source" or "eval" operations are permitted for preset loading.
-- Unknown keys must fail validation.
-- Missing optional values must have documented defaults.
-- User selections must not be silently overridden.
-- Configuration errors must be reported before installation begins.
-- Configuration resolution must produce the same result for the same valid inputs.
+- Presets remain data-only.
+- Never source or evaluate preset files.
+- Apply configuration only after complete validation.
+- Do not silently override explicit user selections.
+- Missing values have documented defaults.
+- Unavailable features cannot remain enabled.
+- Configuration errors must be detected before installation changes begin.
 
 Acceptance criteria
 
-- All supported presets pass validation.
+- All supported presets pass schema validation.
 - Invalid presets fail safely.
-- Unknown features are rejected.
-- Preset resolution is deterministic.
-- Configuration precedence is documented.
-- Configuration behavior is covered by automated tests.
+- Unknown and duplicate keys are rejected.
+- Configuration resolution is deterministic.
+- Feature dependencies are validated.
+- Automated tests cover parsing and validation.
 
 ---
 
 M5 — Installer Safety and Failure Handling
 
-Objective: Improve the reliability of the main installation process and establish consistent safety contracts across installer operations.
+Objective: Establish consistent safety behavior across installation operations.
 
-A. Preflight validation
+A. Preflight
 
-- Verify operating-system compatibility.
+- Validate the operating system.
 - Validate required commands.
-- Validate network and repository requirements where applicable.
-- Check available disk space where necessary.
-- Validate privileges before privileged operations.
-- Check required configuration and module dependencies.
+- Validate module dependencies.
+- Validate package availability.
+- Check disk space where required.
+- Validate paths and configuration.
+- Request privileges only when required.
+- Review the current early sudo authentication and keepalive behavior.
 
 B. Package management
 
-- Define consistent package installation behavior.
-- Avoid partial system upgrades.
-- Do not use "pacman -Sy" followed by isolated package installation.
-- Avoid unnecessary package database modifications.
+- Keep official repository operations separate from AUR operations.
+- Avoid standalone "pacman -Sy".
+- Never perform an automatic full system upgrade.
 - Handle package manager failures explicitly.
-- Keep AUR operations separate from official repository operations.
+- Verify package state after successful installation.
+- Preserve the user's control over system-wide maintenance.
 
 C. Logging
 
-- Define log ownership and permissions.
-- Preserve useful diagnostic information.
-- Avoid exposing secrets.
-- Improve cleanup and rotation.
+- Define log ownership.
+- Validate log-directory permissions.
+- Protect session logs.
+- Prevent symbolic-link log targets.
+- Improve rotation and cleanup.
 - Ensure logging failures do not conceal installation failures.
+- Keep runtime logs out of version control.
 
-D. Backup and recovery primitives
+D. Backup and restoration
 
-- Define reusable backup functions.
-- Validate destination paths.
-- Prevent accidental backup overwrites.
-- Define restoration behavior.
-- Preserve existing user configuration.
-- Record backup metadata where required for verification.
+Establish reusable backup primitives.
 
-M5 establishes the reusable backup and restoration mechanisms. M7 extends these mechanisms with manifest integration, checksums, and ownership evidence.
+Requirements:
+
+- Validate source and destination.
+- Prevent accidental overwrite.
+- Use collision-resistant naming.
+- Preserve required file metadata.
+- Record backup information where needed.
+- Validate restoration targets.
+- Preserve the original failure status if cleanup fails.
+
+M5 establishes reusable backup mechanisms. M7 extends them with manifest references and integrity verification.
 
 E. Failure handling
 
-- Propagate meaningful exit codes.
 - Stop dependent operations after critical failures.
-- Avoid reporting success when a required operation fails.
+- Preserve meaningful exit codes.
+- Report partial completion accurately.
 - Provide useful recovery guidance.
-- Ensure cleanup operations do not conceal the original failure.
+- Avoid claiming rollback unless rollback is implemented and verified.
 
 F. Normative dry-run contract
 
-This section is the single normative definition of dry-run behavior for the project.
+A dry-run must preview planned operations without performing persistent installation effects.
 
-A dry-run must simulate the planned operation without performing its persistent effects.
-
-Unless a specific operation is explicitly exempted and documented, dry-run must not:
+Unless explicitly documented as an exception, dry-run must not:
 
 - Install or remove packages.
-- Modify persistent system configuration.
+- Modify system configuration.
 - Modify user configuration.
 - Enable or disable services.
 - Rebuild initramfs.
 - Modify bootloader configuration.
-- Create or update an installation manifest.
-- Perform the destructive operation being previewed.
+- Update installation manifests.
+- Perform destructive operations.
 
-Temporary diagnostic files may be permitted only when explicitly documented and safely cleaned up.
+Temporary diagnostic files are permitted only when documented and safely cleaned up.
 
-The contract applies to the main installer, supported feature modules, bootstrap operations where dry-run is offered, and uninstaller previews.
+The main installer's existing logging infrastructure is a documented exception. The scope of that exception must remain limited.
 
-Each script may support different capabilities, but every advertised dry-run implementation must satisfy this contract.
+Dry-run output must identify planned operations and must not report them as completed installations.
 
-Dry-run output must clearly identify the operations that would be performed. It must not report simulated operations as completed installations or successful system modifications.
-
-Verification must use controlled environments, command wrappers, filesystem snapshots, or tracing. Merely checking a small number of directories is insufficient.
-
-M3 records existing dry-run support. M8 verifies actual compliance.
+M3 inventories current support. M5 defines the contract. M8 verifies compliance.
 
 G. CLI consistency
 
-- Standardize help output.
-- Validate command-line arguments.
-- Define error behavior for invalid options.
-- Document only verified options.
-- Keep bootstrap options distinct from main installer options.
-- Ensure advertised dry-run support follows the normative contract.
+Verify and document the actual CLI behavior.
+
+The current main installer exposes:
+
+- "--preset"
+- "--aur-helper"
+- "--dry-run"
+- "--yes"
+- "--non-interactive"
+- "--ignore-updates"
+- "--help"
+
+Do not document unimplemented options such as "--verbose".
+
+Keep bootstrap, installer, module, and uninstaller options distinct.
 
 H. Installation trust model
 
-Audit "auto-install.sh", the README, and all published installation instructions.
-
-The primary documented installation method must be:
+The recommended workflow must be:
 
 1. Clone the repository.
-2. Review the repository and installation scripts.
+2. Review the source and installation scripts.
 3. Check out the intended revision.
-4. Run the main installer explicitly.
+4. Run "install.sh" explicitly.
 
-The convenience bootstrap method may remain available as an opt-in.
+Bootstrap remains optional.
 
-Requirements:
-
-- Clearly label the bootstrap method as trusting the repository and distribution channel.
-- Explain that bootstrap can install Git and update a clean checkout.
-- Do not present "curl | bash" as the default or recommended installation method.
-- Do not imply that piping a remote script into Bash allows inspection before execution.
-- Ensure the manual and bootstrap paths execute the same installer implementation.
-- Avoid maintaining separate installation logic that can drift between entry points.
+Documentation must explain that bootstrap can install Git and update an existing clean checkout. It must not present remote script execution as the default installation method.
 
 Acceptance criteria
 
-- Preflight checks run before installation changes.
-- Critical failures stop dependent execution.
-- Package operations follow the documented policy.
-- Backup and recovery functions are tested.
-- Dry-run behavior follows the normative contract.
-- CLI options have consistent and documented behavior.
-- Existing user configuration is preserved according to the ownership policy.
-- Manual clone-and-review is the primary documented installation method.
-- The bootstrap trust model is explicit.
-- Both installation paths invoke the same main installer.
-- Failure messages provide sufficient information for diagnosis and recovery.
+- Preflight runs before system changes.
+- Privilege requirements are documented and tested.
+- Package operations follow the update policy.
+- Backup and restoration behavior is tested.
+- Dry-run follows the normative contract.
+- CLI documentation matches implementation.
+- Existing user configuration is preserved.
+- Manual clone-and-review is the primary installation method.
+- Failure messages support diagnosis and recovery.
 
 ---
 
@@ -713,115 +791,114 @@ M6 — Hardware, Display Manager, and Service Reliability
 
 Objective: Improve hardware detection, driver configuration, display-manager handling, and service management.
 
-6.1 NVIDIA support
+6.1 NVIDIA
 
 Review:
 
 - GPU generation detection.
-- Unknown hardware handling.
+- Unsupported and unknown hardware.
 - Package availability.
-- Kernel compatibility.
-- Module build capability.
-- Module loading verification.
-- Bootloader detection.
+- Installed kernel coverage.
+- Kernel module build capability.
+- Module loading.
 - Initramfs integration.
-- Recovery behavior.
+- Bootloader detection.
+- Recovery after failed configuration.
 
-Keep these concepts distinct:
+Keep these concepts separate:
 
-- GPU compatibility.
+- Hardware compatibility.
 - Package availability.
-- Kernel module build success.
-- Kernel module loading.
+- Module build success.
+- Module loading.
 - Successful graphical session startup.
 
-A successful package installation does not prove that the NVIDIA driver is operational.
+A successful package installation does not prove the driver works after reboot.
 
-Use current upstream documentation as the basis for hardware compatibility decisions.
-
-6.2 Nouveau configuration
+6.2 Nouveau
 
 Review:
 
-- Existing modprobe configuration.
-- Existing Nouveau blacklist entries.
+- Existing blacklist configuration.
 - NVIDIA module availability.
 - Installed kernel coverage.
 - Initramfs tooling.
 - Backup and restoration.
-- Recovery after failed configuration.
+- Recovery after failed changes.
 
-The existing safety check in "nvidia_nouveau.sh" must be preserved and tested.
+Never blacklist Nouveau without verifying that the replacement driver is available for the applicable kernels.
 
-Do not blacklist Nouveau unless the required NVIDIA modules are available for every applicable installed kernel.
-
-Do not claim that module availability proves successful post-reboot loading.
-
-6.3 SDDM and display-manager handling
+6.3 SDDM
 
 Review:
 
 - Installed display managers.
-- Active display-manager services.
-- Enabled but inactive display-manager services.
-- Known service aliases.
-- Existing display-manager configuration.
+- Active services.
+- Enabled but inactive services.
+- "display-manager.service" alias resolution.
+- Existing configuration.
 - Service enablement and verification.
-- Conflict detection.
+- Recovery after failed configuration.
 
-The current display-manager check focuses on the active "display-manager.service" and does not fully identify enabled-but-inactive services.
+The current parent installer already checks several known services for enabled and active states. M6 must test this behavior and extend it only where evidence demonstrates a gap.
 
-The parent installer remains responsible for global display-manager conflict handling.
-
-6.4 Feature service management
+6.4 Services
 
 Review:
 
 - Bluetooth.
 - PipeWire.
-- Other enabled system services.
-- Service enablement.
-- Service startup failures.
-- Existing user or system configuration.
+- SDDM.
+- Other system services managed by optional modules.
+- User-level services and sockets.
 
 Service changes must be explicit and reversible wherever the project owns the relevant configuration.
 
-6.5 Zsh behavior
+6.5 Zsh and desktop startup
 
-Preserve the current default:
+Preserve:
 
-SET_DEFAULT_SHELL=false
+"SET_DEFAULT_SHELL=false"
 
-Installing Zsh must not change the user's login shell unless the user explicitly opts in.
+Installing Zsh must not change the user's login shell without explicit opt-in.
+
+Review the integration between:
+
+- "zsh.sh"
+- "zsh_pokemon.sh"
+- "assets/.zshrc"
+- Fastfetch configuration assets
+- External Pokémon colorscript dependencies
+
+The Pokémon and compact Fastfetch startup paths must not conflict or leave the shell configuration partially modified.
 
 Acceptance criteria
 
-- Hardware detection handles unsupported and unknown devices safely.
-- Driver installation and module verification are separate checks.
+- Hardware detection handles unsupported devices safely.
+- Driver installation and operational verification remain separate.
 - Nouveau configuration has a tested recovery path.
 - Display-manager conflicts are detected before conflicting changes.
 - Service operations are idempotent.
-- User login shell changes remain opt-in.
-- Relevant hardware and service scripts pass their assigned tests.
-- Unsupported hardware conditions produce clear diagnostics rather than assumptions of compatibility.
+- Login shell changes remain opt-in.
+- Hardware and service modules pass assigned tests.
 
 ---
 
 M7 — Installation Manifest and Safe Uninstallation
 
-Objective: Establish reliable resource ownership and support safer uninstallation through verifiable installation records.
+Objective: Establish reliable resource ownership and safer uninstallation through verifiable installation records.
 
 7.1 Manifest location
 
-Proposed system location:
+Proposed location:
 
-/var/lib/hetfs-arch-hyprland/
+"/var/lib/hetfs-arch-hyprland/"
 
-The final layout must be established before implementation.
+The final layout and permissions must be established before implementation.
 
-7.2 Manifest design
+7.2 Manifest contents
 
-Define a versioned manifest containing:
+The versioned manifest should record:
 
 - Schema version.
 - Installer version.
@@ -836,13 +913,13 @@ Define a versioned manifest containing:
 - Service changes.
 - Driver configuration changes.
 - Backup references.
-- Installation status.
+- Transaction status.
 
-The manifest must distinguish recorded installation intent from operations verified as completed.
+The manifest must distinguish intended operations from verified completed operations.
 
 7.3 Transaction lifecycle
 
-Support explicit transaction states:
+Support:
 
 - Started.
 - In progress.
@@ -850,106 +927,100 @@ Support explicit transaction states:
 - Failed.
 - Interrupted.
 
-Manifest writes must be validated and atomic where supported.
+Writes must be validated and atomic where supported.
 
-The system must handle interrupted transactions without assuming that all operations succeeded.
-
-Transaction records must provide sufficient evidence to determine which operations completed and which require investigation.
+Interrupted transactions must not be treated as completed installations.
 
 7.4 Ownership policy
 
-The manifest must distinguish:
+Distinguish:
 
-- Resources created by the installer.
-- Resources modified by the installer.
-- Resources that existed before installation.
-- Resources shared with other applications.
-- Resources whose ownership is uncertain.
+- Installer-created resources.
+- Installer-modified resources.
+- Pre-existing resources.
+- Shared resources.
+- Resources with uncertain ownership.
 
-Package ownership must not be inferred solely from before-and-after package lists.
+Do not infer package ownership solely from before-and-after package lists.
 
 Record transaction evidence and package installation reasons where available.
 
-Preserve packages with uncertain ownership.
-
-The manifest must not claim exclusive ownership of shared resources merely because the installer modified or used them.
+Preserve resources whose ownership cannot be established.
 
 7.5 Uninstaller migration
 
-Migrate from the current allowlist-only implementation to manifest-aware behavior.
+Migrate from the current allowlist-only model to manifest-aware behavior.
 
 Requirements:
 
 - Preserve existing CLI functionality where appropriate.
 - Validate manifest schema and integrity.
-- Preview removal operations using the M5 dry-run contract.
-- Preserve unrelated packages and configuration.
-- Back up managed user configuration according to policy.
-- Avoid automatic orphan removal.
+- Preview removal operations.
+- Preserve unrelated resources.
+- Back up managed user configuration.
+- Avoid a global orphan-removal operation.
 - Handle missing or invalid manifests conservatively.
-- Report resources that cannot be safely attributed.
-- Avoid treating incomplete transaction records as proof of successful installation.
+- Report resources with uncertain ownership.
 - Require explicit confirmation for destructive operations.
+- Handle incomplete transaction records safely.
 
 7.6 Backup integrity
 
 Define:
 
 - Backup location.
-- Backup naming.
-- File permissions.
+- Naming.
+- Permissions.
 - Checksums.
 - Restoration validation.
 - Collision handling.
 - Interrupted backup recovery.
 
-M7 integrates these requirements with the backup and restoration primitives established in M5.
-
 Acceptance criteria
 
 - Manifest schema is versioned.
-- Manifest writes are atomic where supported.
+- Writes are atomic where supported.
 - Transaction states are recorded.
-- Manifest entries distinguish intended, attempted, and verified operations where applicable.
+- Intended, attempted, and verified operations are distinguishable.
 - Package ownership uses explicit evidence.
-- Uninstaller previews satisfy the M5 dry-run contract.
 - Unknown resources are preserved.
+- Invalid manifests fail safely.
 - Backup and restoration tests pass.
-- Existing allowlist behavior has a defined migration path.
-- Invalid or incomplete manifests fail safely.
-- Current uninstaller documentation is updated to match the new implementation.
+- Existing uninstaller behavior has a documented migration path.
 
 ---
 
 M8 — Automated Testing and Dynamic Verification
 
-Objective: Establish a maintainable automated testing strategy covering configuration, installation logic, idempotency, dry-run behavior, and recovery.
-
-M8 provides the dynamic verification deferred from M3 and expands the validation foundation established in M1.
+Objective: Establish automated tests for configuration, installation logic, idempotency, dry-run behavior, and recovery.
 
 A. Static validation
 
-Integrate the established static validation checks:
+Integrate:
 
 - ShellCheck.
 - Bash syntax checks.
 - Formatting checks.
 - Documentation linting.
-- Configuration validation.
+- Preset validation.
+- Repository hygiene checks.
 
 B. Unit testing
 
+Test:
+
 - Preset parsing.
 - Configuration validation.
-- Shared utility functions.
+- Shared functions.
 - Argument parsing.
-- Manifest schema validation.
+- Manifest validation.
 - Path validation.
-- Backup naming and collision handling.
+- Backup naming.
+- Collision handling.
 
-C. Dynamic shell script audit
+Select the shell test framework during implementation planning. The selected framework must support isolated command and filesystem fixtures.
 
-Complete the dynamic audit plan produced by M3.
+C. Dynamic shell audit
 
 Verify:
 
@@ -963,13 +1034,11 @@ Verify:
 - Temporary-file handling.
 - Recovery behavior.
 
-Tests must run in controlled environments and must not damage the developer's host system.
-
 D. Dry-run verification
 
-Verify all advertised dry-run implementations against the M5 normative contract.
+Test every advertised dry-run implementation.
 
-Test:
+Include:
 
 - Package operations.
 - Configuration changes.
@@ -978,23 +1047,26 @@ Test:
 - Bootloader operations.
 - Manifest operations.
 - Uninstaller previews.
-- Bootstrap behavior where dry-run is supported.
+- Bootstrap behavior where applicable.
 
-Record unsupported dry-run behavior as a limitation. Do not claim compliance without test evidence.
+Use command wrappers, filesystem snapshots, tracing, and isolated environments.
 
 E. Integration testing
 
+Test:
+
 - Installer execution flow.
-- Feature selection.
-- Package operation wrappers.
-- Service operation wrappers.
+- Preset selection.
+- Feature dependencies.
+- Package wrappers.
+- Service wrappers.
 - Manifest lifecycle.
 - Uninstaller preview.
 - Recovery paths.
 
 F. System testing
 
-Use disposable virtual machines or equivalent isolated environments for operations that affect:
+Use disposable virtual machines or equivalent isolated environments for operations affecting:
 
 - Packages.
 - Services.
@@ -1005,43 +1077,42 @@ Use disposable virtual machines or equivalent isolated environments for operatio
 
 G. CI expansion
 
-- Integrate unit, integration, and approved system tests into the M1 CI foundation.
-- Separate fast checks from integration tests.
+- Run fast tests on pull requests.
+- Separate unit, integration, and system tests.
 - Keep privileged system tests out of ordinary untrusted pull-request execution.
-- Use least-privilege workflow permissions.
-- Pin third-party actions to reviewed commit SHAs.
-- Publish useful test diagnostics.
+- Use least-privilege permissions.
+- Pin third-party actions.
+- Publish actionable diagnostics.
 
-H. Future dotfiles feature gate
+H. Dotfiles feature gate
 
-The dotfiles feature may be reconsidered only after:
+Dotfiles may be reconsidered only after:
 
-- M7 defines resource ownership and manifest requirements.
-- M8 establishes the test framework.
-- The implementation has a clear backup and restoration policy.
+- M7 defines resource ownership.
+- M8 establishes test coverage.
+- Backup and restoration policies are implemented.
 - The feature can be tested without overwriting unrelated user configuration.
 
-Until those requirements are met, "dots=OFF" remains the supported preset configuration.
+Until then, "dots=OFF" remains mandatory.
 
 Acceptance criteria
 
-- Every critical shared function has test coverage.
+- Critical shared functions have test coverage.
 - Preset validation is automated.
 - Manifest behavior is tested.
-- Dynamic shell audit findings have recorded verification results.
-- Dry-run claims are supported by test evidence.
+- Dynamic audit findings have verification results.
+- Dry-run claims have test evidence.
 - Critical failure paths are covered.
-- System tests run in isolated environments.
-- CI results are reproducible and actionable.
-- The dotfiles feature remains disabled until its ownership and test requirements are satisfied.
+- System tests use isolated environments.
+- CI results are reproducible.
 
 ---
 
 M9 — Documentation and Recovery
 
-Objective: Deliver complete documentation that reflects the verified implementation.
+Objective: Deliver documentation that accurately describes verified implementation behavior.
 
-Documentation must follow the responsibilities and structure defined in "docs/architecture/documents.md".
+Documentation must follow "docs/architecture/documents.md".
 
 Phase 1 — Documentation foundation
 
@@ -1051,28 +1122,40 @@ Create and maintain:
 - "docs/roadmap.md"
 - "docs/architecture/overview.md"
 - "docs/architecture/installer-flow.md"
-- "docs/architecture/feature-map.md"
+- "docs/architecture/feature-module-map.md"
 
-The roadmap migration must be deliberate:
+Use "feature-module-map.md" as the canonical feature mapping filename unless a later approved decision changes it.
 
-- Move the canonical roadmap from "docs/architecture/roadmap.md" to "docs/roadmap.md".
-- Update all references and links.
-- Remove the old roadmap file after confirming that references have been migrated.
-- Do not maintain two independent roadmap copies.
-- Update roadmap metadata to identify the new canonical location.
+Roadmap migration
+
+Migrate the canonical roadmap from:
+
+"docs/architecture/roadmap.md"
+
+to:
+
+"docs/roadmap.md"
+
+Requirements:
+
+- Update all internal references.
+- Update documentation navigation.
+- Update the documentation specification.
+- Preserve one canonical roadmap.
+- Remove the old roadmap after reference migration is verified.
+- Update roadmap metadata.
 
 Phase 2 — User documentation
 
-Create and maintain:
+Create:
 
 - Installation instructions.
-- Prerequisites.
-- Manual clone-and-review installation.
-- Optional bootstrap installation and its trust model.
-- Preset selection.
-- Feature configuration.
-- Hardware and driver guidance.
-- Display-manager configuration.
+- Requirements.
+- First-run guidance.
+- Preset documentation.
+- Feature documentation.
+- Hardware guidance.
+- Display-manager guidance.
 - Troubleshooting.
 - Uninstallation.
 - Recovery procedures.
@@ -1081,60 +1164,48 @@ Phase 3 — Operations documentation
 
 Document:
 
-- Installer behavior.
-- Package management policy.
+- Logging.
+- Package management.
 - Configuration ownership.
 - Backup and restoration.
-- Logging.
 - Manifest handling.
 - Uninstaller behavior.
 - Known limitations.
-- Dry-run behavior as verified by M8 tests and defined by the M5 contract.
+- Dry-run behavior verified by M8.
 
-Phase 4 — Development and maintenance documentation
+Phase 4 — Development documentation
 
 Document:
 
 - Repository structure.
+- Module design.
+- Coding standards.
+- Testing.
+- CI.
 - Contribution workflow.
-- Coding conventions.
-- Shell script requirements.
-- Testing procedures.
-- CI workflows.
 - Release process.
 - Script audit findings and disposition.
 
-Recovery documentation requirements
+Recovery requirements
 
 Recovery procedures must be based on verified implementation behavior.
 
 In particular:
 
-- Do not prescribe generic NVIDIA package-removal commands without confirming the installed driver and kernel configuration.
-- Nouveau recovery must restore project-managed configuration and regenerate initramfs using the system's actual tooling.
-- SDDM recovery must account for the existing display manager and service state.
+- NVIDIA recovery must account for the installed driver and kernel configuration.
+- Nouveau recovery must restore project-managed configuration and regenerate initramfs.
+- SDDM recovery must account for existing display-manager state.
 - Package recovery must avoid partial upgrades.
 - Backup restoration must validate the target and backup contents.
-- Recovery instructions must distinguish project-managed resources from unrelated system resources.
-
-Documentation quality gates
-
-All documentation must pass the approved project checks:
-
-- Vale.
-- "markdownlint-cli2".
-- EditorConfig.
-- Link and reference checks where configured.
+- Recovery documentation must distinguish project-owned resources from unrelated system resources.
 
 Acceptance criteria
 
-- Every planned document has a clear responsibility.
-- No document duplicates another document's source of truth.
-- Installation and uninstallation instructions match the verified implementation.
-- Current and future uninstaller behavior are clearly distinguished during migration.
-- Recovery procedures are tested or explicitly marked as unverified.
-- Dry-run documentation reflects M8 test results.
-- Internal and external links resolve.
+- Every document has a distinct responsibility.
+- Internal links resolve.
+- Documentation reflects actual implementation.
+- Recovery procedures are tested or explicitly marked unverified.
+- CLI documentation matches the implementation.
 - Documentation checks pass.
 
 ---
@@ -1146,98 +1217,96 @@ Objective: Establish a stable, documented, and verifiable release.
 Scope
 
 - Review all completed milestones.
-- Confirm all release-blocking findings are resolved.
+- Resolve release-blocking findings.
 - Validate every supported preset.
 - Run the complete test suite.
-- Verify installation and uninstallation in disposable environments.
-- Review hardware compatibility documentation.
+- Verify installation in disposable environments.
+- Verify uninstallation in disposable environments.
+- Review hardware compatibility.
 - Verify recovery instructions.
 - Review licensing and third-party attribution.
 - Confirm release notes and version metadata.
-- Prepare the release.
+- Prepare release artifacts.
 
 Release requirements
 
-- No unresolved critical defects.
-- No unresolved high-severity defects without an explicit, approved release decision.
+- No unresolved critical findings.
+- No unresolved high-severity findings without an explicit approved release decision.
 - All supported presets pass validation.
-- All retained scripts have a completed audit result.
+- All retained scripts have a completed audit.
 - CI passes.
 - Documentation is current.
 - Known limitations are disclosed.
-- Installation and uninstallation behavior is verified.
-- Release artifacts are traceable to the source revision.
-- Informational findings are recorded and do not block release unless explicitly elevated.
+- Installation and uninstallation are verified.
+- Release artifacts are traceable to their source revision.
 
 Acceptance criteria
 
-The release is ready only when implementation, tests, documentation, and known limitations agree.
+A release is ready only when implementation, tests, documentation, and known limitations agree.
 
 ---
 
 5. Dependency and Execution Order
 
-Milestones have explicit dependencies, but not every activity must be strictly sequential.
-
 Milestone| Dependency| Execution relationship
-M0 — Repository baseline| Starting point| Establishes scope and evidence
-M1 — CI bootstrap| M0 validation scope and initial inventory| Can run in parallel with M3
-M2 — Preset baseline remediation| M0 feature mapping| Can run in parallel with M1 and M3
-M3 — Static shell audit| M0 script and directory inventory| Can run in parallel with M1 and M2
-M4 — Preset integrity| M2 and relevant M3 findings| Follows baseline remediation
-M5 — Installer safety| M3 findings and M4 configuration contracts| Defines the normative dry-run contract
-M6 — Hardware and services| M3 findings and M5 safety primitives| Depends on installer safety foundations
-M7 — Manifest and uninstaller| M5 ownership and backup foundations| Depends on verified resource-management behavior
-M8 — Automated testing| M1 CI foundation and implementation from M4–M7| Grows throughout development; completes dynamic audit
-M9 — Documentation| Verified implementation and test results| Can begin earlier, but final claims depend on M8
-M10 — Release readiness| All required milestones| Final verification and release
+M0| Starting point| Establishes repository scope and evidence
+M1| M0 validation scope| Can proceed alongside M2 and M3
+M2| M0 feature mapping| Can proceed independently of M1 and M3
+M3| M0 inventory| Can proceed alongside M1 and M2
+M4| M2 and relevant M3 findings| Follows preset baseline remediation
+M5| M3 findings and M4 contracts| Establishes safety and dry-run contracts
+M6| M3 findings and M5 safety primitives| Depends on safety foundations
+M7| M5 ownership and backup foundations| Depends on resource-management design
+M8| M1 CI and M4–M7 implementation| Grows throughout development
+M9| Verified implementation and test results| Can begin earlier; final claims depend on M8
+M10| All required milestones| Final release verification
 
 Parallel work
 
-- CI bootstrap can begin once M0 defines the validation scope.
-- Preset remediation can proceed independently of the shell audit.
-- Static shell audit can proceed while CI is being established.
-- Manifest design can begin during M5 without prematurely replacing the existing uninstaller.
+- CI bootstrap can begin after M0 defines the validation scope.
+- Preset remediation can proceed independently.
+- Static shell audit can proceed while CI is established.
+- Manifest design can begin during M5.
 - Test fixtures can be introduced alongside implementation.
 - Documentation structure can be prepared before all implementation work is complete.
 
 Required sequencing constraints
 
-- M3 does not claim dynamic verification.
-- M5 defines the single normative dry-run contract.
-- M8 verifies dry-run compliance and idempotency.
-- M7 must not replace the current uninstaller before its existing behavior and limitations are documented.
-- The dotfiles feature must remain disabled until ownership and testing requirements are met.
-- M9 must not document unverified implementation behavior as completed.
+- M3 must not claim dynamic verification.
+- M5 defines the normative dry-run contract.
+- M8 verifies dry-run compliance.
+- M7 must not replace the current uninstaller before its behavior is documented.
+- Dotfiles remain disabled until ownership and testing requirements are met.
+- M9 must not document unverified behavior as implemented.
+- M10 cannot be completed while release-blocking findings remain.
 
 ---
 
 6. Cross-Cutting Requirements
-
-These requirements apply to all milestones.
 
 6.1 Security
 
 - Validate external input.
 - Avoid unsafe command construction.
 - Validate downloaded resources.
-- Avoid executing untrusted content without inspection and an explicit trust model.
+- Avoid executing untrusted content without an explicit trust model.
 - Use minimum required privileges.
-- Protect sensitive logs and configuration.
-- Follow the manual clone-and-review installation policy established in M5.
+- Protect logs and configuration.
+- Follow the manual clone-and-review installation policy.
 
 6.2 Reliability
 
 - Validate prerequisites.
 - Keep operations idempotent where possible.
 - Preserve sufficient state to diagnose failures.
-- Handle errors without concealing unsuccessful operations.
+- Report partial completion accurately.
+- Handle cleanup failures without concealing original errors.
 
 6.3 Maintainability
 
 - Follow established naming conventions.
 - Avoid duplicate shared functionality.
-- Keep scripts focused.
+- Keep modules focused.
 - Use clear function boundaries.
 - Document non-obvious behavior.
 
@@ -1245,13 +1314,13 @@ These requirements apply to all milestones.
 
 - Support the declared Arch Linux environment.
 - Detect unsupported conditions.
-- Avoid assuming that every system uses the same kernel, bootloader, display manager, or initramfs tooling.
+- Avoid assuming every system uses the same kernel, bootloader, display manager, or initramfs tooling.
 - Document hardware and software limitations.
 
 6.5 User control
 
 - Do not silently change the login shell.
-- Do not silently enable unselected features.
+- Do not silently enable unavailable features.
 - Do not overwrite unrelated configuration.
 - Do not remove resources with uncertain ownership.
 - Make destructive operations explicit.
@@ -1259,68 +1328,70 @@ These requirements apply to all milestones.
 6.6 Evidence and traceability
 
 - Record the repository revision for baseline findings.
-- Link findings to affected scripts and milestones.
+- Link findings to affected files and milestones.
 - Record test commands and results.
-- Distinguish inspected behavior from dynamically verified behavior.
-- Keep implementation claims traceable to source and test evidence.
+- Distinguish source inspection from dynamic verification.
+- Keep implementation claims traceable to evidence.
 
 ---
 
-7. Risk Register
+7. Initial Risk Register
 
 Risk| Impact| Mitigation
-Missing dotfiles module| Minimal and gaming presets cannot complete as configured| Disable dotfiles in M2; reconsider only after M7 and M8
-Unsafe shell operations| System damage or data loss| Static audit in M3 and remediation in responsible milestones
-Dynamic defects missed by static review| Idempotency and failure-path defects remain| Dynamic verification in M8
-Unsafe remote installation| Users execute code without reviewing it| Manual clone-and-review as primary method in M5 and M9
-Incorrect package ownership| Uninstaller removes unrelated packages| Manifest evidence and conservative removal policy in M7
-Driver incompatibility| Failed graphical environment| M6 compatibility checks and recovery
-Existing display-manager conflicts| Broken graphical login| Detect active and enabled services in M6
-Incomplete backup handling| Loss of user configuration| M5 backup primitives and M7 integrity checks
-Interrupted installation| Inconsistent system state| M7 transaction lifecycle
-Misleading dry-run| Unexpected system modifications| Normative M5 contract and M8 verification
-Legacy script behavior| Uncontrolled or duplicated installation paths| M3 disposition decisions
-Vestigial directories| Unnecessary or misleading repository structure| M3 directory disposition register
-Inaccurate documentation| Unsafe or unsuccessful user operations| M3 baseline limitations record and M9 implementation-based documentation
-Incomplete CI coverage| Defects reach release| M1 and M8 automated validation
+Missing dotfiles module| Presets advertise unavailable functionality| Disable dotfiles in M2
+Shared-library path inconsistency| Modules fail before performing their work| Standardize the library path in M3
+Incomplete dry-run support| Unexpected side effects may occur| Define M5 contract and verify in M8
+Unsafe shell operations| System damage or data loss| Static audit and dynamic testing
+Missing CI| Defects can reach release| Establish M1
+Legacy installer ambiguity| Duplicate or uncontrolled installation paths| M3 disposition decisions
+Tracked runtime logs| Repository pollution and potential disclosure| Repository hygiene remediation
+Incorrect package ownership| Uninstaller removes unrelated packages| Manifest evidence in M7
+Driver incompatibility| Failed graphical environment| Hardware checks and recovery in M6
+Display-manager conflict| Broken graphical login| Test current detection and recovery
+Incomplete backups| Loss of user configuration| M5 primitives and M7 integrity checks
+Interrupted installation| Inconsistent system state| Manifest transaction lifecycle
+Documentation drift| Unsafe or unsuccessful user operations| M0 evidence and M9 documentation
+Unprotected main branch| Unvalidated changes can merge| Enable branch protection after CI stabilizes
 
 ---
 
 8. Explicit Non-Goals
 
-The following are outside the current roadmap unless separately approved:
+The following remain outside the roadmap unless separately approved:
 
 - Installing Arch Linux itself.
 - Replacing the system package manager.
 - Building a general-purpose Linux distribution installer.
-- Automatically removing every package not listed in the manifest.
+- Automatically removing every package not listed in a manifest.
 - Automatically restoring unrelated system configuration.
 - Guaranteeing recovery from hardware failure.
 - Supporting unverified distributions or operating systems.
 - Rewriting every script solely for stylistic consistency.
-- Removing legacy assets without a documented disposition decision.
-- Enabling dotfiles installation before its ownership and testing requirements are satisfied.
+- Removing legacy assets without a documented disposition.
+- Enabling dotfiles before ownership and testing requirements are satisfied.
 
 ---
 
 9. Initial Implementation Sequence
 
-The following pull-request sequence establishes the initial implementation path.
-
 PR| Scope| Milestone
-PR 1| Establish repository baseline, inventory, and evidence register| M0
+PR 1| Verify repository baseline and publish engineering findings register| M0
 PR 2| Introduce CI bootstrap and static validation| M1
-PR 3| Disable unavailable dotfiles selections in affected presets| M2
+PR 3| Disable unavailable dotfiles selections| M2
 PR 4| Audit all tracked shell scripts and repository directories| M3
-PR 5| Publish current uninstaller limitations and script disposition findings| M3
-PR 6| Establish preset schema validation and deterministic loading| M4
-PR 7| Improve installer preflight, logging, backup, failure handling, and trust model| M5
-PR 8| Improve driver, display-manager, and service reliability| M6
-PR 9| Design and implement the installation manifest and uninstaller migration| M7
+PR 5| Resolve shared-library naming and integration inconsistencies| M3
+PR 6| Document current uninstaller behavior and legacy script disposition| M3
+PR 7| Implement preset schema validation and deterministic loading| M4
+PR 8| Improve installer preflight, logging, backup, and failure handling| M5
+PR 9| Standardize and verify dry-run behavior| M5 and M8
+PR 10| Improve driver, display-manager, and service reliability| M6
+PR 11| Design and implement manifest-backed resource tracking| M7
+PR 12| Migrate uninstaller to conservative manifest-aware behavior| M7
+PR 13| Complete unit, integration, and system verification| M8
+PR 14| Complete documentation and recovery guidance| M9
+PR 15| Perform release-readiness review| M10
 
-PR 10 and later cover M8–M10. They are intentionally not enumerated here because their detailed scope depends on findings from PRs 4–9 and the resulting test requirements.
-
-A PR may address more than one finding only when the changes share a clear responsibility and can be reviewed and tested independently.
+A pull request may address multiple findings only when the changes share a clear responsibility and can be independently reviewed and tested.
 
 ---
 
@@ -1333,16 +1404,17 @@ A milestone is complete only when:
 - Relevant tests pass.
 - Failure behavior has been reviewed.
 - Security and ownership implications have been considered.
-- Documentation reflects the implementation.
+- Documentation reflects implementation.
 - Known limitations are recorded.
 - No unresolved critical finding remains within its scope.
 
 At release:
 
 - Critical findings must be resolved.
-- High-severity findings require resolution or an explicit, approved release decision.
-- Informational findings do not block release and may remain deferred or be closed as by design.
+- High-severity findings require resolution or an explicit approved release decision.
+- Informational findings do not block release.
 - All advertised safety and dry-run guarantees must have supporting verification evidence.
+- All release artifacts must be traceable to the source revision.
 
 A merged pull request alone does not establish milestone completion.
 
