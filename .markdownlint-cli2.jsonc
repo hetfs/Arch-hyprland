@@ -1,167 +1,179 @@
-# ┌───┐ ┌───┐ ┌───┐ ┌───┐ ┌───┐
-# │ H │ │ E │ │ T │ │ F │ │ S │
-# └───┘ └───┘ └───┘ └───┘ └───┘
-# ===========================================================
-# 🌍 HETFS LTD. Code for a Brighter Future
-# https://github.com/hetfs/dotfiles
-# ===========================================================
+{
+  "$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint-cli2/main/schema/markdownlint-cli2-config-schema.json",
 
-# markdownlint-cli2 configuration.
-#
-# HETFS Markdown quality baseline.
-# All rules are enabled by default, with explicit exceptions
-# and project-specific rule parameters.
-#
-# Reference:
-# https://github.com/DavidAnson/markdownlint
-# https://github.com/DavidAnson/markdownlint-cli2
+  // ┌───┐ ┌───┐ ┌───┐ ┌───┐ ┌───┐
+  // │ H │ │ E │ │ T │ │ F │ │ S │
+  // └───┘ └───┘ └───┘ └───┘ └───┘
+  // ===========================================================
+  // 🌍 HETFS LTD. Code for a Brighter Future
+  // https://github.com/hetfs/Arch-hyprland
+  // ===========================================================
 
-config:
-  default: true
+  // HETFS Markdown quality baseline.
+  // All rules are enabled by default, with explicit exceptions
+  // and project-specific rule parameters.
 
-  # === Headings ===============================================================
+  "config": {
+    "default": true,
 
-  heading-increment: true
-  heading-style: true
+    // === Headings ==========================================================
 
-  blanks-around-headings:
-    lines_above: 1
-    lines_below: 1
+    "heading-increment": true,
+    "heading-style": true,
 
-  heading-start-left: true
+    "blanks-around-headings": {
+      "lines_above": 1,
+      "lines_below": 1
+    },
 
-  no-missing-space-atx: true
-  no-multiple-space-atx: true
-  no-missing-space-closed-atx: true
-  no-multiple-space-closed-atx: true
+    "heading-start-left": true,
 
-  no-duplicate-heading:
-    siblings_only: false
+    "no-missing-space-atx": true,
+    "no-multiple-space-atx": true,
+    "no-missing-space-closed-atx": true,
+    "no-multiple-space-closed-atx": true,
 
-  single-title: true
-  no-trailing-punctuation:
-    punctuation: ".,;:!?。，；：！？"
+    "no-duplicate-heading": {
+      "siblings_only": false
+    },
 
-  first-line-heading: false
-  required-headings: false
+    "single-title": true,
 
-  # === Lists ==================================================================
+    "no-trailing-punctuation": {
+      "punctuation": ".,;:!?。，；：！？"
+    },
 
-  ul-style:
-    style: consistent
+    "first-line-heading": false,
+    "required-headings": false,
 
-  list-indent: true
+    // === Lists =============================================================
 
-  ul-indent:
-    indent: 2
+    "ul-style": {
+      "style": "consistent"
+    },
 
-  ul-start-left: false
+    "list-indent": true,
 
-  ol-prefix:
-    style: one
+    "ul-indent": {
+      "indent": 2
+    },
 
-  list-marker-space:
-    ul_single: 1
-    ol_single: 1
-    ul_multi: 1
-    ol_multi: 1
+    "ul-start-left": false,
 
-  blanks-around-lists: true
+    "ol-prefix": {
+      "style": "one"
+    },
 
-  # === Whitespace =============================================================
+    "list-marker-space": {
+      "ul_single": 1,
+      "ol_single": 1,
+      "ul_multi": 1,
+      "ol_multi": 1
+    },
 
-  no-trailing-spaces:
-    br_spaces: 2
-    list_item_empty_lines: false
-    strict: false
+    "blanks-around-lists": true,
 
-  no-hard-tabs:
-    code_blocks: true
+    // === Whitespace ========================================================
 
-  no-multiple-blanks:
-    maximum: 1
+    "no-trailing-spaces": {
+      "br_spaces": 2,
+      "list_item_empty_lines": false,
+      "strict": false
+    },
 
-  # === Line length ============================================================
+    "no-hard-tabs": {
+      "code_blocks": true
+    },
 
-  # Disabled intentionally. Long URLs, documentation references,
-  # and technical examples should not trigger line-length diagnostics.
-  line-length: false
+    "no-multiple-blanks": {
+      "maximum": 1
+    },
 
-  # === Blockquotes ============================================================
+    // === Line length =======================================================
 
-  no-multiple-space-blockquote: true
-  no-blanks-blockquote: true
+    // Disabled intentionally. Long URLs, documentation references,
+    // and technical examples should not trigger line-length diagnostics.
+    "line-length": false,
 
-  # === Code blocks ============================================================
+    // === Blockquotes =======================================================
 
-  commands-show-output: true
+    "no-multiple-space-blockquote": true,
+    "no-blanks-blockquote": true,
 
-  fenced-code-language: true
+    // === Code blocks =======================================================
 
-  blanks-around-fences: true
+    "commands-show-output": true,
+    "fenced-code-language": true,
+    "blanks-around-fences": true,
 
-  code-block-style:
-    style: fenced
+    "code-block-style": {
+      "style": "fenced"
+    },
 
-  code-fence-style:
-    style: backtick
+    "code-fence-style": {
+      "style": "backtick"
+    },
 
-  no-space-in-code: true
+    "no-space-in-code": true,
 
-  # === Inline formatting ======================================================
+    // === Inline formatting ================================================
 
-  no-emphasis-as-heading: false
-  no-space-in-emphasis: true
-  emphasis-style:
-    style: asterisk
+    "no-emphasis-as-heading": false,
+    "no-space-in-emphasis": true,
 
-  strong-style:
-    style: asterisk
+    "emphasis-style": {
+      "style": "asterisk"
+    },
 
-  # === Links and images =======================================================
+    "strong-style": {
+      "style": "asterisk"
+    },
 
-  no-reversed-links: true
-  no-bare-urls: false
-  no-empty-links: true
+    // === Links and images =================================================
 
-  link-fragments: true
-  reference-links-images: true
-  link-image-reference-definitions: true
-  link-image-style: true
-  descriptive-link-text: true
-  no-alt-text: true
+    "no-reversed-links": true,
+    "no-bare-urls": false,
+    "no-empty-links": true,
 
-  # === HTML ===================================================================
+    "link-fragments": true,
+    "reference-links-images": true,
+    "link-image-reference-definitions": true,
+    "link-image-style": true,
+    "descriptive-link-text": true,
+    "no-alt-text": true,
 
-  # Inline HTML is permitted by this baseline.
-  no-inline-html: false
+    // === HTML ===============================================================
 
-  # === Horizontal rules =======================================================
+    // Inline HTML is permitted by this baseline.
+    "no-inline-html": false,
 
-  hr-style:
-    style: "---"
+    // === Horizontal rules ==================================================
 
-  # === Proper names ===========================================================
+    "hr-style": {
+      "style": "---"
+    },
 
-  proper-names:
-    names: []
-    code_blocks: false
+    // === Proper names ======================================================
 
-  # === Tables =================================================================
+    "proper-names": {
+      "names": [],
+      "code_blocks": false
+    },
 
-  table-pipe-style: true
-  table-column-count: true
-  blanks-around-tables: true
+    // === Tables ============================================================
 
-  table-column-style:
-    style: compact
+    "table-pipe-style": true,
+    "table-column-count": true,
+    "blanks-around-tables": true,
 
-# === markdownlint-cli2 options ================================================
+    "table-column-style": {
+      "style": "compact"
+    }
+  },
 
-noBanner: true
-noProgress: true
-showFound: false
+  // === markdownlint-cli2 options ===========================================
 
-# Structured JSON output consumed by lua/langs/markdown/lint.lua.
-outputFormatters:
-  - - ./scripts/markdownlint/formatter.mjs
+  "noBanner": true,
+  "noProgress": true,
+  "showFound": false
+}
