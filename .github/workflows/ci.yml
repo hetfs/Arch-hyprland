@@ -35,8 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends shellcheck
 
-      - name: Discover tracked Bash scripts
-        id: scripts
+      - name: Validate Bash scripts
         shell: bash
         run: |
           mapfile -d '' scripts < <(
@@ -50,13 +49,6 @@ jobs:
 
           printf 'Found %s tracked Bash scripts.\n' "${#scripts[@]}"
 
-      - name: Validate Bash syntax
-        shell: bash
-        run: |
-          mapfile -d '' scripts < <(
-            git ls-files -z -- '*.sh'
-          )
-
           for script in "${scripts[@]}"; do
             printf 'Checking Bash syntax: %s\n' "$script"
             bash -n "$script"
@@ -68,6 +60,11 @@ jobs:
           mapfile -d '' scripts < <(
             git ls-files -z -- '*.sh'
           )
+
+          if ((${#scripts[@]} == 0)); then
+            echo "::error::No tracked Bash scripts were found."
+            exit 1
+          fi
 
           shellcheck --severity=error "${scripts[@]}"
 
@@ -100,7 +97,7 @@ jobs:
             editorconfig-checker@5.1.8
 
       - name: Validate Markdown
-        run: markdownlint-cli2
+        run: markdownlint-cli2 "**/*.md"
 
       - name: Validate EditorConfig
         run: ec .
