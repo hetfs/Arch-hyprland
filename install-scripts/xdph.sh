@@ -4,9 +4,10 @@
 # XDG Desktop Portals for Hyprland
 #
 # Responsibility:
-# - Install the Hyprland and GTK desktop portal backends.
-# - Install umockdev.
-# - Verify package installation.
+# - Install the Hyprland desktop portal backend.
+# - Install the GTK desktop portal backend.
+# - Install umockdev as a supporting device-emulation utility.
+# - Verify the required packages are installed.
 #
 # The parent installer owns:
 # - Logging and output capture.
@@ -17,7 +18,7 @@
 # Requirements:
 # - Bash 4.4+
 # - Arch Linux
-# - sudo
+# - sudo (only when package installation is required)
 # - pacman
 #
 # Usage:
@@ -35,6 +36,9 @@ readonly -a REQUIRED_PACKAGES=(
     umockdev
 )
 
+# Packages that are not currently installed and need installation.
+PACKAGES_TO_INSTALL=()
+
 # ============================================================
 # Help
 # ============================================================
@@ -44,15 +48,20 @@ show_help() {
 Usage:
   $SCRIPT_NAME [OPTIONS]
 
-Install XDG desktop portal backends for Hyprland.
+Install XDG desktop portal packages for Hyprland.
 
 Options:
   -h, --help    Display this help message.
 
 Packages:
   xdg-desktop-portal-hyprland
+      Hyprland-specific XDG desktop portal backend.
+
   xdg-desktop-portal-gtk
+      GTK-based XDG desktop portal backend.
+
   umockdev
+      Supporting utility for device emulation and testing.
 
 The parent installer owns package database synchronization,
 system updates, logging, and execution order.
@@ -63,19 +72,21 @@ EOF
 # Argument Validation
 # ============================================================
 
-while (($#)); do
-    case "$1" in
-        -h|--help)
-            show_help
-            exit 0
-            ;;
-        *)
-            printf 'Error: Unknown option: %s\n' "$1" >&2
-            printf 'Use --help for usage information.\n' >&2
-            exit 2
-            ;;
-    esac
-done
+parse_arguments() {
+    while (($#)); do
+        case "$1" in
+            -h|--help)
+                show_help
+                exit 0
+                ;;
+            *)
+                printf 'Error: Unknown option: %s\n' "$1" >&2
+                printf 'Use --help for usage information.\n' >&2
+                return 2
+                ;;
+        esac
+    done
+}
 
 # ============================================================
 # Shared Library
@@ -86,18 +97,23 @@ SCRIPT_DIR="$(
         pwd -P
 )"
 
+readonly SCRIPT_DIR
+
 GLOBAL_FUNCTIONS="$SCRIPT_DIR/Global_functions.sh"
+readonly GLOBAL_FUNCTIONS
 
-if [[ ! -f "$GLOBAL_FUNCTIONS" ]]; then
-    printf 'Error: Global_functions.sh not found: %s\n' \
-        "$GLOBAL_FUNCTIONS" >&2
-    exit 1
-fi
+load_global_functions() {
+    if [[ ! -f "$GLOBAL_FUNCTIONS" ]]; then
+        printf 'Error: Global_functions.sh not found: %s\n' \
+            "$GLOBAL_FUNCTIONS" >&2
+        return 1
+    fi
 
-if ! source "$GLOBAL_FUNCTIONS"; then
-    printf 'Error: Failed to load Global_functions.sh.\n' >&2
-    exit 1
-fi
+    if ! source "$GLOBAL_FUNCTIONS"; then
+        printf 'Error: Failed to load Global_functions.sh.\n' >&2
+        return 1
+    fi
+}
 
 # ============================================================
 # Environment Validation
@@ -111,13 +127,7 @@ validate_environment() {
 
     require_not_root || return 1
 
-    require_command sudo || return 1
     require_command pacman || return 1
-
-    if ! sudo -v; then
-        printf 'Error: Failed to authenticate with sudo.\n' >&2
-        return 1
-    fi
 }
 
 # ============================================================
@@ -127,6 +137,10 @@ validate_environment() {
 validate_packages() {
     local package
 
+    PACKAGES_TO_INSTALL=()
+
+    printf '\nValidating required packages...\n'
+
     for package in "${REQUIRED_PACKAGES[@]}"; do
         if ! validate_package_name "$package"; then
             printf 'Error: Invalid package name: %s\n' \
@@ -134,12 +148,43 @@ validate_packages() {
             return 1
         fi
 
+        if is_package_installed "$package"; then
+            printf 'Already installed: %s\n' "$package"
+            continue
+        fi
+
         if ! pacman -Si "$package" >/dev/null 2>&1; then
             printf 'Error: Package is unavailable in the configured repositories: %s\n' \
                 "$package" >&2
             return 1
         fi
+
+        PACKAGES_TO_INSTALL+=("$package")
     done
+
+    if ((${#PACKAGES_TO_INSTALL[@]} > 0)); then
+        printf '\nPackages requiring installation: %s\n' \
+            "${#PACKAGES_TO_INSTALL[@]}"
+    else
+        printf '\nAll required packages are already installed.\n'
+    fi
+}
+
+# ============================================================
+# Privilege Validation
+# ============================================================
+
+validate_installation_privileges() {
+    if ((${#PACKAGES_TO_INSTALL[@]} == 0)); then
+        return 0
+    fi
+
+    require_command sudo || return 1
+
+    if ! sudo -v; then
+        printf 'Error: Failed to authenticate with sudo.\n' >&2
+        return 1
+    fi
 }
 
 # ============================================================
@@ -150,15 +195,15 @@ install_portal_packages() {
     local package
     local failed=0
 
+    if ((${#PACKAGES_TO_INSTALL[@]} == 0)); then
+        printf '\nNo package installation is required.\n'
+        return 0
+    fi
+
     printf '\nInstalling XDG desktop portal packages...\n'
 
-    for package in "${REQUIRED_PACKAGES[@]}"; do
+    for package in "${PACKAGES_TO_INSTALL[@]}"; do
         printf '\nInstalling: %s\n' "$package"
-
-        if is_package_installed "$package"; then
-            printf 'Already installed: %s\n' "$package"
-            continue
-        fi
 
         if ! install_package_pacman "$package"; then
             printf 'Error: Installation failed: %s\n' \
@@ -181,6 +226,29 @@ install_portal_packages() {
 }
 
 # ============================================================
+# Final Verification
+# ============================================================
+
+verify_required_packages() {
+    local package
+    local failed=0
+
+    printf '\nVerifying required packages...\n'
+
+    for package in "${REQUIRED_PACKAGES[@]}"; do
+        if is_package_installed "$package"; then
+            printf '[OK] %s\n' "$package"
+        else
+            printf '[ERROR] Required package is missing: %s\n' \
+                "$package" >&2
+            failed=1
+        fi
+    done
+
+    return "$failed"
+}
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -189,10 +257,24 @@ main() {
     printf '%s\n' '================================'
 
     validate_environment || return 1
+
     validate_packages || return 1
+
+    validate_installation_privileges || return 1
+
     install_portal_packages || return 1
 
-    printf '\nXDG desktop portal package installation completed.\n'
+    verify_required_packages || return 1
+
+    printf '\nXDG desktop portal package installation completed successfully.\n'
 }
 
-main "$@"
+# ============================================================
+# Entry Point
+# ============================================================
+
+parse_arguments "$@" || exit $?
+
+load_global_functions || exit 1
+
+main
