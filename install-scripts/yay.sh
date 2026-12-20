@@ -6,32 +6,27 @@
 # Package: yay-bin
 # AUR repository: https://aur.archlinux.org/yay-bin.git
 #
-# Responsibility:
+# Responsibilities:
 # - Clone the yay-bin AUR repository.
 # - Build yay-bin as the regular user.
 # - Validate the generated package.
 # - Install and verify yay-bin.
 #
-# The parent installer owns:
+# Parent installer owns:
 # - AUR helper selection
-# - Logging
+# - Logging and orchestration
 # - System update policy
-# - Installation orchestration
+# - Noninteractive execution policy
 #
 # Requirements:
 # - Bash 4.4+
 # - Arch Linux
 # - Non-root execution
-# - Git
-# - makepkg
-# - pacman
-# - sudo
-# - mktemp
-# - realpath
+# - Git, makepkg, pacman, sudo, mktemp, realpath
 #
 # Security:
-# - AUR PKGBUILDs are executable code.
-# - Review the PKGBUILD before running this installer.
+# - AUR PKGBUILDs execute arbitrary code.
+# - Review the PKGBUILD and its sources before building.
 # - Never run makepkg as root.
 # - Never perform a full system upgrade here.
 #
@@ -40,22 +35,6 @@ set -Eeuo pipefail
 
 IFS=$' \t\n'
 umask 077
-
-# ============================================================
-# Script paths and constants
-# ============================================================
-
-readonly SCRIPT_DIR="$(
-    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
-        pwd -P
-)"
-
-readonly PACKAGE_NAME="yay-bin"
-readonly AUR_REPOSITORY="https://aur.archlinux.org/yay-bin.git"
-
-BUILD_DIR=""
-PACKAGE_DIR=""
-PACKAGE_DIR_REAL=""
 
 # ============================================================
 # Bash version
@@ -68,19 +47,37 @@ if (( BASH_VERSINFO[0] < 4 ||
 fi
 
 # ============================================================
-# Shared functions
+# Paths and constants
 # ============================================================
 
-readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
+readonly SCRIPT_DIR="$(
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &&
+        pwd -P
+)"
+
+readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/00-functions.sh"
+readonly PACKAGE_NAME="yay-bin"
+readonly EXECUTABLE_NAME="yay"
+readonly AUR_REPOSITORY="https://aur.archlinux.org/yay-bin.git"
+
+BUILD_DIR=""
+AUR_DIR=""
+PACKAGE_DIR=""
+PACKAGE_DIR_REAL=""
+
+# ============================================================
+# Shared functions
+# ============================================================
 
 if [[ -L "${SHARED_FUNCTIONS}" ||
       ! -f "${SHARED_FUNCTIONS}" ||
       ! -r "${SHARED_FUNCTIONS}" ]]; then
-    printf '[ERROR] Global_functions.sh is missing or invalid.\n' >&2
+    printf '[ERROR] Shared functions file is missing or invalid: %s\n' \
+        "${SHARED_FUNCTIONS}" >&2
     exit 1
 fi
 
-# shellcheck source=install-scripts/Global_functions.sh
+# shellcheck source=install-scripts/00-functions.sh
 source "${SHARED_FUNCTIONS}"
 
 # ============================================================
@@ -90,7 +87,6 @@ source "${SHARED_FUNCTIONS}"
 cleanup() {
     local status=$?
 
-    # Prevent recursive EXIT trap execution.
     trap - EXIT
 
     if [[ -n "${BUILD_DIR}" && -d "${BUILD_DIR}" ]]; then
@@ -98,9 +94,7 @@ cleanup() {
             printf '%s Failed to remove temporary build directory: %s\n' \
                 "${WARN}" "${BUILD_DIR}" >&2
 
-            if (( status == 0 )); then
-                status=1
-            fi
+            (( status != 0 )) || status=1
         fi
     fi
 
@@ -110,27 +104,27 @@ cleanup() {
 trap cleanup EXIT
 
 # ============================================================
-# Validation
+# Environment validation
 # ============================================================
 
 validate_environment() {
     local command_name
 
     if (( EUID == 0 )); then
-        printf '%s Do not run this script as root.\n' \
+        printf '%s Do not run this module as root.\n' \
             "${ERROR}" >&2
         return 1
     fi
 
     if [[ ! -f /etc/arch-release ]]; then
-        printf '%s This installer requires Arch Linux.\n' \
+        printf '%s This module requires Arch Linux.\n' \
             "${ERROR}" >&2
         return 1
     fi
 
-    if [[ "${HETFS_AUR_HELPER:-yay}" != "yay" ]]; then
-        printf '%s AUR helper selection is "%s", not "yay".\n' \
-            "${ERROR}" "${HETFS_AUR_HELPER:-}" >&2
+    if [[ "${HETFS_AUR_HELPER:-}" != "yay" ]]; then
+        printf '%s The parent installer must explicitly select yay.\n' \
+            "${ERROR}" >&2
         return 1
     fi
 
@@ -141,7 +135,9 @@ validate_environment() {
         sudo \
         mktemp \
         realpath \
-        rm
+        rm \
+        mkdir \
+        uname
     do
         require_command "${command_name}" || return 1
     done
@@ -154,34 +150,53 @@ validate_environment() {
 # ============================================================
 
 verify_existing_installation() {
-    if pacman -Qq -- "${PACKAGE_NAME}" >/dev/null 2>&1; then
-        if ! command -v yay >/dev/null 2>&1; then
-            printf '%s %s is installed, but the yay command is unavailable.\n' \
+    local executable_path
+    local package_owner
+
+    if ! pacman -Qq -- "${PACKAGE_NAME}" >/dev/null 2>&1; then
+        if command -v "${EXECUTABLE_NAME}" >/dev/null 2>&1; then
+            printf '%s A yay executable exists, but %s is not installed.\n' \
                 "${ERROR}" "${PACKAGE_NAME}" >&2
             return 1
         fi
 
-        if ! yay --version; then
-            printf '%s Existing Yay installation failed verification.\n' \
-                "${ERROR}" >&2
-            return 1
-        fi
-
-        printf '\n%s %s is already installed and verified. Skipping.\n' \
-            "${OK}" "${PACKAGE_NAME}"
-
-        return 0
+        return 2
     fi
 
-    if command -v yay >/dev/null 2>&1; then
-        printf '%s A yay executable exists, but %s is not installed.\n' \
+    executable_path="$(command -v "${EXECUTABLE_NAME}")" || {
+        printf '%s %s is installed, but its executable is unavailable.\n' \
             "${ERROR}" "${PACKAGE_NAME}" >&2
-        printf '%s Refusing to treat an unmanaged executable as a valid installation.\n' \
+        return 1
+    }
+
+    executable_path="$(realpath -e -- "${executable_path}")" || {
+        printf '%s Could not resolve the yay executable.\n' \
+            "${ERROR}" >&2
+        return 1
+    }
+
+    package_owner="$(pacman -Qo -- "${executable_path}")" || {
+        printf '%s Could not verify ownership of the yay executable.\n' \
+            "${ERROR}" >&2
+        return 1
+    }
+
+    if [[ "${package_owner}" != *"${PACKAGE_NAME}"* ]]; then
+        printf '%s The yay executable is not owned by %s.\n' \
+            "${ERROR}" "${PACKAGE_NAME}" >&2
+        return 1
+    fi
+
+    if ! yay --version; then
+        printf '%s Existing Yay installation failed verification.\n' \
             "${ERROR}" >&2
         return 1
     fi
 
-    return 2
+    printf '%s %s is already installed and verified. Skipping.\n' \
+        "${OK}" "${PACKAGE_NAME}"
+
+    return 0
 }
 
 # ============================================================
@@ -207,6 +222,7 @@ create_build_environment() {
         return 1
     }
 
+    AUR_DIR="${BUILD_DIR}/${PACKAGE_NAME}"
     PACKAGE_DIR="${BUILD_DIR}/packages"
 
     mkdir -m 700 -- "${PACKAGE_DIR}" || {
@@ -229,38 +245,43 @@ create_build_environment() {
 # ============================================================
 
 clone_aur_repository() {
-    local repository_directory="${BUILD_DIR}/${PACKAGE_NAME}"
-
     printf '\n%s Cloning AUR repository.\n' "${INFO}"
     printf '%s Repository: %s\n' "${INFO}" "${AUR_REPOSITORY}"
 
     GIT_TERMINAL_PROMPT=0 \
-        git clone -- "${AUR_REPOSITORY}" "${repository_directory}" || {
+        git clone -- "${AUR_REPOSITORY}" "${AUR_DIR}" || {
             printf '%s Failed to clone %s.\n' \
                 "${ERROR}" "${PACKAGE_NAME}" >&2
             return 1
         }
 
-    if [[ -L "${repository_directory}" ||
-          ! -d "${repository_directory}" ||
-          ! -f "${repository_directory}/PKGBUILD" ]]; then
+    if [[ -L "${AUR_DIR}" ||
+          ! -d "${AUR_DIR}" ||
+          ! -f "${AUR_DIR}/PKGBUILD" ]]; then
         printf '%s Cloned AUR repository is incomplete or invalid.\n' \
             "${ERROR}" >&2
         return 1
     fi
 
-    cd -- "${repository_directory}" || {
-        printf '%s Failed to enter AUR repository directory.\n' \
+    printf '\n%s AUR revision to review:\n' "${INFO}"
+
+    git -C "${AUR_DIR}" log -1 \
+        --format='Commit: %H%nDate: %cI%nSubject: %s' || {
+            printf '%s Could not read AUR commit information.\n' \
+                "${ERROR}" >&2
+            return 1
+        }
+
+    printf '\n%s PKGBUILD checksum:\n' "${INFO}"
+
+    sha256sum -- "${AUR_DIR}/PKGBUILD" || {
+        printf '%s Could not calculate PKGBUILD checksum.\n' \
             "${ERROR}" >&2
         return 1
     }
 
-    printf '%s AUR repository cloned successfully.\n' "${OK}"
-
-    git log -1 --format='Commit: %h%nDate: %cI%nSubject: %s' || {
-        printf '%s Could not read AUR repository commit information.\n' \
-            "${WARN}" >&2
-    }
+    printf '\n%s Review the PKGBUILD and its referenced sources before building.\n' \
+        "${WARN}"
 
     return 0
 }
@@ -270,29 +291,14 @@ clone_aur_repository() {
 # ============================================================
 
 build_package() {
-    printf '\n%s Building %s.\n' "${INFO}" "${PACKAGE_NAME}"
+    printf '\n%s Building %s as the regular user.\n' \
+        "${INFO}" "${PACKAGE_NAME}"
 
-    # makepkg runs as the regular user.
-    #
-    # --syncdeps:
-    #   Installs missing build dependencies through pacman.
-    #
-    # --noconfirm:
-    #   Prevents makepkg from waiting for package-manager input.
-    #
-    # --cleanbuild:
-    #   Removes previous source build artifacts.
-    #
-    # --clean:
-    #   Cleans build files after a successful build.
-    #
-    # PKGDEST:
-    #   Keeps generated packages inside the private build directory.
-    #
-    # This does not perform a full system upgrade.
-
-    if ! PKGDEST="${PACKAGE_DIR}" \
-        makepkg --syncdeps --noconfirm --cleanbuild --clean; then
+    if ! (
+        cd -- "${AUR_DIR}" &&
+            PKGDEST="${PACKAGE_DIR}" \
+                makepkg --syncdeps --noconfirm --cleanbuild --clean
+    ); then
         printf '%s Failed to build %s.\n' \
             "${ERROR}" "${PACKAGE_NAME}" >&2
         return 1
@@ -311,13 +317,21 @@ validate_generated_package() {
     local package_list
     local package_file
     local resolved_file
+    local metadata
     local package_name
+    local package_version
+    local package_arch
+    local target_arch
+
     local -a target_packages=()
+
+    target_arch="$(uname -m)" || return 1
 
     printf '\n%s Validating generated package files.\n' "${INFO}"
 
     package_list="$(
-        PKGDEST="${PACKAGE_DIR}" makepkg --packagelist
+        cd -- "${AUR_DIR}" &&
+            PKGDEST="${PACKAGE_DIR}" makepkg --packagelist
     )" || {
         printf '%s Could not retrieve generated package list.\n' \
             "${ERROR}" >&2
@@ -333,8 +347,8 @@ validate_generated_package() {
     while IFS= read -r package_file; do
         [[ -n "${package_file}" ]] || continue
 
-        # Reject symbolic links and non-regular files.
-        if [[ -L "${package_file}" || ! -f "${package_file}" ||
+        if [[ -L "${package_file}" ||
+              ! -f "${package_file}" ||
               ! -r "${package_file}" ]]; then
             printf '%s Invalid generated package file: %s\n' \
                 "${ERROR}" "${package_file}" >&2
@@ -347,8 +361,6 @@ validate_generated_package() {
             return 1
         }
 
-        # Generated artifacts must remain inside our private
-        # package output directory.
         case "${resolved_file}" in
             "${PACKAGE_DIR_REAL}/"*)
                 ;;
@@ -359,25 +371,45 @@ validate_generated_package() {
                 ;;
         esac
 
-        # Read package metadata from the archive.
-        package_name="$(
-            pacman -Qp --print-format '%n' -- "${resolved_file}"
+        metadata="$(
+            pacman -Qp --print-format '%n|%v|%a' -- "${resolved_file}"
         )" || {
             printf '%s Could not read package metadata: %s\n' \
                 "${ERROR}" "${resolved_file}" >&2
             return 1
         }
 
-        if [[ "${package_name}" == "${PACKAGE_NAME}" ]]; then
-            target_packages+=("${resolved_file}")
-            printf '%s Validated target package: %s\n' \
-                "${OK}" "${resolved_file}"
-        else
-            # Do not install unrelated split packages, such as
-            # optional debug packages.
+        IFS='|' read -r \
+            package_name \
+            package_version \
+            package_arch <<< "${metadata}"
+
+        if [[ -z "${package_name}" ||
+              -z "${package_version}" ||
+              -z "${package_arch}" ]]; then
+            printf '%s Package metadata is incomplete: %s\n' \
+                "${ERROR}" "${resolved_file}" >&2
+            return 1
+        fi
+
+        if [[ "${package_name}" != "${PACKAGE_NAME}" ]]; then
             printf '%s Ignoring additional package artifact: %s\n' \
                 "${INFO}" "${package_name}"
+            continue
         fi
+
+        if [[ "${package_arch}" != "any" &&
+              "${package_arch}" != "${target_arch}" ]]; then
+            printf '%s Package architecture mismatch: %s\n' \
+                "${ERROR}" "${package_arch}" >&2
+            return 1
+        fi
+
+        target_packages+=("${resolved_file}")
+
+        printf '%s Validated %s %s (%s).\n' \
+            "${OK}" "${package_name}" "${package_version}" "${package_arch}"
+
     done <<< "${package_list}"
 
     if (( ${#target_packages[@]} != 1 )); then
@@ -414,6 +446,9 @@ install_package() {
 # ============================================================
 
 verify_installation() {
+    local executable_path
+    local package_owner
+
     printf '\n%s Verifying Yay installation.\n' "${INFO}"
 
     if ! pacman -Qq -- "${PACKAGE_NAME}" >/dev/null 2>&1; then
@@ -422,9 +457,23 @@ verify_installation() {
         return 1
     fi
 
-    if ! command -v yay >/dev/null 2>&1; then
+    executable_path="$(command -v "${EXECUTABLE_NAME}")" || {
         printf '%s Yay executable was not found after installation.\n' \
             "${ERROR}" >&2
+        return 1
+    }
+
+    executable_path="$(realpath -e -- "${executable_path}")" || return 1
+
+    package_owner="$(pacman -Qo -- "${executable_path}")" || {
+        printf '%s Could not verify Yay executable ownership.\n' \
+            "${ERROR}" >&2
+        return 1
+    }
+
+    if [[ "${package_owner}" != *"${PACKAGE_NAME}"* ]]; then
+        printf '%s Installed executable is not owned by %s.\n' \
+            "${ERROR}" "${PACKAGE_NAME}" >&2
         return 1
     fi
 
@@ -449,25 +498,27 @@ main() {
 
     local -a PACKAGES_TO_INSTALL=()
 
+    if (( $# != 0 )); then
+        printf '%s This module does not accept positional arguments.\n' \
+            "${ERROR}" >&2
+        return 2
+    fi
+
     validate_environment || return 1
 
     printf '\n%s Starting %s installation.\n' \
         "${NOTE}" "${PACKAGE_NAME}"
 
-    # Check for an existing package before creating build files.
     if verify_existing_installation; then
         return 0
     else
         existing_status=$?
     fi
 
-    # Status 2 means the package is not installed.
     if (( existing_status != 2 )); then
         return 1
     fi
 
-    # Authenticate before makepkg needs privileged package
-    # dependency installation or pacman package installation.
     if ! sudo -v; then
         printf '%s Sudo authentication failed.\n' \
             "${ERROR}" >&2
@@ -475,15 +526,10 @@ main() {
     fi
 
     create_build_environment || return 1
-
     clone_aur_repository || return 1
-
     build_package || return 1
-
     validate_generated_package || return 1
-
     install_package || return 1
-
     verify_installation || return 1
 
     printf '\n%s AUR helper installation completed.\n' "${OK}"
