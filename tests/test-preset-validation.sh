@@ -6,6 +6,11 @@
 # Run:
 #   bash tests/test-preset-validation.sh
 #
+# Requirements:
+#   - Bash 4.4+
+#   - Standard GNU utilities
+#
+# These tests do not execute installation modules or modify the host system.
 
 set -Eeuo pipefail
 
@@ -14,16 +19,21 @@ readonly ROOT_DIR="$(
         pwd -P
 )"
 
-# Load installer functions without executing the installer.
-# shellcheck source=../install.sh
-source "${ROOT_DIR}/install.sh"
+# ------------------------------------------------------------
+# Test lifecycle
+# ------------------------------------------------------------
 
-# Remove installer traps so the test runner controls its own lifecycle.
-trap - ERR EXIT INT TERM
+temporary_root=""
 
-log_message() {
-    :
+cleanup() {
+    if [[ -n "$temporary_root" && -d "$temporary_root" ]]; then
+        rm -rf -- "$temporary_root"
+    fi
 }
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
     printf '[FAIL] %s\n' "$1" >&2
@@ -34,6 +44,13 @@ pass() {
     printf '[PASS] %s\n' "$1"
 }
 
+assert_function() {
+    local function_name="$1"
+
+    declare -F "$function_name" >/dev/null ||
+        fail "Required installer function '${function_name}' is missing."
+}
+
 assert_unavailable() {
     local option="$1"
 
@@ -41,6 +58,37 @@ assert_unavailable() {
         fail "Expected option '${option}' to be unavailable."
     fi
 }
+
+# ------------------------------------------------------------
+# Load installer functions
+# ------------------------------------------------------------
+
+# install.sh must expose its functions without executing main().
+# shellcheck source=../install.sh
+source "${ROOT_DIR}/install.sh"
+
+# The test runner controls its own traps and logging.
+trap - ERR
+trap - EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+log_message() {
+    :
+}
+
+# Confirm the installer exposes the functions this suite exercises.
+for function_name in \
+    initialize_option_state \
+    option_scripts_available \
+    load_preset \
+    validate_selected_options \
+    run_option_modules \
+    install_selected_options; do
+    assert_function "$function_name"
+done
+
+pass "Installer functions can be loaded without running the installer."
 
 # ------------------------------------------------------------
 # Default state
@@ -56,6 +104,17 @@ done
 pass "All optional features default to OFF."
 
 # ------------------------------------------------------------
+# Dotfiles integration boundary
+# ------------------------------------------------------------
+
+[[ -z "${OPTION_SCRIPTS[dots]:-}" ]] ||
+    fail "The unavailable dots feature must not reference an installer module."
+
+assert_unavailable dots
+
+pass "Dotfiles integration is not registered as an executable module."
+
+# ------------------------------------------------------------
 # Approved preset validation
 # ------------------------------------------------------------
 
@@ -68,63 +127,78 @@ for preset in default.conf minimal.conf gaming.conf; do
     [[ "${option_state[dots]}" == OFF ]] ||
         fail "Preset '${preset}' must explicitly disable dotfiles."
 
-    pass "Preset '${preset}' loads with dotfiles disabled."
+    for option in "${OPTION_KEYS[@]}"; do
+        if [[ "${option_state[$option]}" == ON ]]; then
+            option_scripts_available "$option" ||
+                fail "Preset '${preset}' enables unavailable option '${option}'."
+        fi
+    done
+
+    pass "Preset '${preset}' loads with valid options."
 done
-
-# ------------------------------------------------------------
-# Dotfiles module availability
-# ------------------------------------------------------------
-
-assert_unavailable dots
-pass "Dotfiles integration is not advertised as executable."
 
 # ------------------------------------------------------------
 # Preset rejection for unavailable features
 # ------------------------------------------------------------
 
-temporary_root="$(mktemp -d)"
-trap 'rm -rf -- "$temporary_root"' EXIT
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/hetfs-preset-tests.XXXXXXXX")"
 
-mkdir -p -- "${temporary_root}/presets"
-
-cp -- "${ROOT_DIR}/install.sh" "${temporary_root}/install.sh"
-cp -- "${ROOT_DIR}/presets/gaming.conf" \
-    "${temporary_root}/presets/gaming.conf"
-cp -a -- "${ROOT_DIR}/install-scripts" \
+mkdir -p -- \
+    "${temporary_root}/presets" \
     "${temporary_root}/install-scripts"
 
-# Simulate a preset attempting to enable the unavailable feature.
+cp -- "${ROOT_DIR}/install.sh" "${temporary_root}/install.sh"
+
+cp -- \
+    "${ROOT_DIR}/presets/gaming.conf" \
+    "${temporary_root}/presets/gaming.conf"
+
+cp -a -- \
+    "${ROOT_DIR}/install-scripts/." \
+    "${temporary_root}/install-scripts/"
+
+# Simulate a preset attempting to enable the unavailable dots feature.
 sed -i 's/^dots=OFF$/dots=ON/' \
     "${temporary_root}/presets/gaming.conf"
 
-if ! grep -q '^dots=ON$' \
-    "${temporary_root}/presets/gaming.conf"; then
+[[ "$(grep -c '^dots=ON$' "${temporary_root}/presets/gaming.conf")" == 1 ]] ||
     fail "Unable to prepare the unavailable-feature test fixture."
-fi
 
-preset_output="$(
+if preset_output="$(
     bash -c '
+        set -Eeuo pipefail
+
         source "$1"
+
         trap - ERR EXIT INT TERM
+
+        log_message() {
+            printf "%s\n" "$*" >&2
+        }
 
         initialize_option_state
 
         if load_preset gaming.conf; then
             printf "Preset unexpectedly accepted.\n" >&2
-            exit 1
+            exit 10
         fi
 
-        [[ "${option_state[dots]}" == OFF ]]
+        [[ "${option_state[dots]}" == OFF ]] || {
+            printf "Failed preset partially modified option state.\n" >&2
+            exit 11
+        }
     ' _ "${temporary_root}/install.sh" 2>&1
-)" || fail "Preset validation did not reject dots=ON."
+)"; then
+    fail "Preset validation accepted dots=ON."
+fi
 
 [[ "$preset_output" == *"Preset enables unavailable option 'dots'"* ]] ||
     fail "Preset rejection did not report the unavailable dots option."
 
-pass "Presets cannot enable unavailable features."
+pass "Presets reject unavailable features without partially applying state."
 
 # ------------------------------------------------------------
-# Selection and execution boundary
+# Selection validation boundary
 # ------------------------------------------------------------
 
 initialize_option_state
@@ -136,11 +210,24 @@ fi
 
 pass "Unavailable features cannot pass selection validation."
 
+# ------------------------------------------------------------
+# Module execution boundary
+# ------------------------------------------------------------
+
+# If execution is reached, fail immediately. No real module is run.
+execute_script() {
+    fail "An unavailable module reached execute_script()."
+}
+
 if run_option_modules dots; then
     fail "Unavailable dotfiles module entered execution."
 fi
 
 pass "Unavailable modules cannot enter module execution."
+
+# ------------------------------------------------------------
+# Installation boundary
+# ------------------------------------------------------------
 
 if install_selected_options; then
     fail "Installer accepted an unavailable selected feature."
