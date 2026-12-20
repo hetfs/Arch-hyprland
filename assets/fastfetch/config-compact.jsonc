@@ -19,12 +19,12 @@
     "break",
     {
       "type": "title",
-      "keyWidth": 10,
-      "format": "         {6}{7}{8}"
+      "format": "{user-name}@{host-name}"
     },
     {
       "type": "custom",
-      "format": " ─────────────────────────── "
+      "format": " ─────────────────────────── ",
+      "outputColor": "90"
     },
     {
       "type": "kernel",
@@ -46,18 +46,11 @@
       "key": " ",
       "keyColor": "blue"
     },
-    /*
-    {
-      "type": "packages",
-      "key": "󰏖 ",
-      "keyColor": "yellow"
-    },
-    */
     {
       "type": "memory",
       "key": "󰍛 ",
       "keyColor": "magenta",
-      "format": "{1} / {2}"
+      "format": "{used} / {total}"
     },
     {
       "type": "uptime",
@@ -66,11 +59,12 @@
     },
     {
       "type": "custom",
-      "format": " ─────────────────────────── "
+      "format": " ─────────────────────────── ",
+      "outputColor": "90"
     },
     {
       "type": "custom",
-      "format": "   \u001b[31m  \u001b[32m  \u001b[33m  \u001b[34m  \u001b[35m  \u001b[36m  \u001b[37m  \u001b[90m "
+      "format": " {#90} {#31} {#32} {#33} {#34} {#35} {#36} {#37} {#39}"
     },
     "break"
   ]
