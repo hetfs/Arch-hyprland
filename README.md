@@ -1,64 +1,68 @@
 <p align="center">
-  <img src="assets/Arch-banner.png" alt="Arch - Hyprland Install Script Banner" width="800" />
+  <img src="assets/Arch-banner.png" alt="HETFS Arch-Hyprland banner" width="800" />
 </p>
 
-<h1 align="center">🛠️ Arch - Hyprland Install Script</h1>
+<h1 align="center">HETFS Arch-Hyprland</h1>
 
 <p align="center">
   <a href="https://archlinux.org/">
-    <img src="https://img.shields.io/badge/Arch%20Linux-1793D1?style=for-the-badge&logo=arch-linux&logoColor=white" alt="Arch Linux Badge" />
+    <img src="https://img.shields.io/badge/Arch%20Linux-1793D1?style=for-the-badge&logo=arch-linux&logoColor=white" alt="Arch Linux" />
   </a>
   <a href="https://github.com/hyprwm/Hyprland">
-    <img src="https://img.shields.io/badge/Hyprland-00AEEF?style=for-the-badge&logo=wayland&logoColor=white" alt="Hyprland Badge" />
+    <img src="https://img.shields.io/badge/Hyprland-00AEEF?style=for-the-badge&logo=wayland&logoColor=white" alt="Hyprland" />
   </a>
   <a href="https://github.com/hetfs/Arch-hyprland/stargazers">
-    <img src="https://img.shields.io/github/stars/hetfs/Arch-hyprland?style=for-the-badge&logo=github" alt="GitHub Stars Badge" />
+    <img src="https://img.shields.io/github/stars/hetfs/Arch-hyprland?style=for-the-badge&logo=github" alt="GitHub stars" />
   </a>
   <a href="https://github.com/hetfs/Arch-hyprland/blob/main/LICENSE">
-    <img src="https://img.shields.io/github/license/hetfs/Arch-hyprland?style=for-the-badge" alt="License Badge" />
+    <img src="https://img.shields.io/github/license/hetfs/Arch-hyprland?style=for-the-badge" alt="License" />
   </a>
 </p>
 
-A modular installer for configuring an existing Arch Linux installation with the Hyprland desktop environment.
+<p align="center">
+  <strong>A modular Arch Linux installer for a curated Hyprland desktop environment.</strong>
+</p>
 
-HETFS Arch-Hyprland automates desktop provisioning through an interactive installer, modular Bash scripts, shared package-management functions, and configurable installation presets. It provides a curated desktop environment while allowing users to select additional components, configure hardware-specific options, and manage installation choices.
+<p align="center">
+  <em>Predictable installation. Explicit ownership. Verified changes.</em>
+</p>
 
-> **Important:** This project configures an existing Arch Linux installation. It does **not** install Arch Linux itself.
+---
+
+HETFS Arch-Hyprland is a modular Bash-based installer that configures an existing Arch Linux installation with the [Hyprland](https://github.com/hyprwm/Hyprland) desktop environment.
+
+It provides an interactive installation workflow, reusable package-management functions, configurable presets, hardware-aware installation options, and optional desktop integrations.
+
+The project separates system provisioning from user-level configuration management. It integrates with external HETFS repositories rather than duplicating their configuration assets.
+
+> [!IMPORTANT]
+> HETFS Arch-Hyprland configures an **existing** Arch Linux installation. It does **not** install Arch Linux itself.
 
 ---
 
 ## Table of Contents
 
 - [Features](#features)
+- [Architecture and Ownership](#architecture-and-ownership)
 - [Desktop Environment](#desktop-environment)
 - [Requirements](#requirements)
-  - [Supported Environment](#supported-environment)
-  - [Required Utilities](#required-utilities)
-  - [Before Installation](#before-installation)
 - [Installation](#installation)
-  - [Automatic Installation](#automatic-installation)
-  - [Manual Installation](#manual-installation)
+  - [Recommended: Manual Installation](#recommended-manual-installation)
+  - [Optional: Automatic Bootstrap](#optional-automatic-bootstrap)
+  - [Installer CLI](#installer-cli)
 - [Installation Presets](#installation-presets)
 - [Optional Components](#optional-components)
-- [Implementation Details](#implementation-details)
-  - [Installer Architecture](#installer-architecture)
-  - [Repository Structure](#repository-structure)
-  - [Installation Workflow](#installation-workflow)
-  - [Package Management](#package-management)
-  - [System Update Policy](#system-update-policy)
-  - [Configuration Handling](#configuration-handling)
-- [Hardware and Compatibility](#hardware-and-compatibility)
-  - [NVIDIA](#nvidia)
-  - [Nouveau](#nouveau)
-  - [Audio](#audio)
-  - [SDDM](#sddm)
-  - [GTK Themes](#gtk-themes)
-  - [Zsh](#zsh)
-  - [ASUS ROG](#asus-rog)
-  - [Input Group](#input-group)
+- [Dotfiles Integration](#dotfiles-integration)
+- [Terminal and Configuration Ecosystem](#terminal-and-configuration-ecosystem)
+- [Installation Architecture](#installation-architecture)
+- [Hardware and System Integration](#hardware-and-system-integration)
+- [Package Management and Update Policy](#package-management-and-update-policy)
+- [Configuration and Resource Ownership](#configuration-and-resource-ownership)
 - [Uninstallation](#uninstallation)
+- [Dry-Run and Safety](#dry-run-and-safety)
 - [Logs and Troubleshooting](#logs-and-troubleshooting)
-- [Development](#development)
+- [Development and Testing](#development-and-testing)
+- [Documentation](#documentation)
 - [References](#references)
 - [License](#license)
 
@@ -66,16 +70,50 @@ HETFS Arch-Hyprland automates desktop provisioning through an interactive instal
 
 ## Features
 
-- 🖥️ Interactive installation powered by **Whiptail**
-- 🧩 Modular installation scripts with shared functions
-- 📦 Official repository and AUR package management
-- 🔍 Automatic hardware and display-manager detection
-- ⚙️ Configurable installation presets
-- 🎨 Optional desktop components and themes
-- ✅ Package installation and verification
-- 📝 Centralized installation logging
-- 🧹 Selective package and configuration removal
-- 🛡️ Protection against unintended system upgrades
+- **Interactive installation:** User-guided component selection through Whiptail.
+- **Modular architecture:** Independent installation modules with defined responsibilities.
+- **Package management:** Shared operations for official Arch repositories and AUR helpers.
+- **Hardware detection:** Detection and handling of relevant graphics hardware.
+- **Display-manager awareness:** Detection of existing display-manager services.
+- **Installation presets:** Reusable configuration files for initial feature selections.
+- **Optional components:** Bluetooth, SDDM, themes, Zsh, Quickshell, and other integrations.
+- **Desktop provisioning:** Installation of Hyprland and supporting desktop utilities.
+- **External configuration integration:** Optional integration with HETFS [archdotfiles](https://github.com/hetfs/archdotfiles).
+- **Configuration preservation:** Module-specific safeguards for existing configuration.
+- **Installation logging:** Timestamped logs for installation diagnostics.
+- **Selective uninstallation:** Explicit package and configuration-directory selection.
+- **Conservative system updates:** No automatic full system upgrade.
+
+---
+
+## Architecture and Ownership
+
+HETFS Arch-Hyprland follows a modular architecture with explicit ownership boundaries.
+
+The installer manages system-level provisioning and integrates external configuration repositories without maintaining duplicate copies of their contents.
+
+### Project Responsibilities
+
+| Project | Responsibility |
+| --- | --- |
+| [Arch-Hyprland](https://github.com/hetfs/Arch-hyprland) | Arch Linux provisioning, package management, hardware configuration, services, and desktop installation |
+| [archdotfiles](https://github.com/hetfs/archdotfiles) | User-level dotfiles, configuration templates, chezmoi source management, and deployment |
+| [shell-config](https://github.com/hetfs/shell-config) | Shell configuration and related tooling |
+| [nvim-config](https://github.com/hetfs/nvim-config) | Neovim configuration |
+| [wezterm-config](https://github.com/hetfs/wezterm-config) | WezTerm configuration |
+
+Each repository remains responsible for maintaining its own configuration. Arch-Hyprland integrates these components where necessary but does not independently maintain their configuration files.
+
+### Ownership Principles
+
+1. System packages belong to the system provisioning workflow.
+2. Feature-specific system configuration belongs to the relevant installation module.
+3. User-level dotfiles belong to archdotfiles.
+4. Shell configuration belongs to shell-config.
+5. Neovim configuration belongs to nvim-config.
+6. WezTerm configuration belongs to wezterm-config.
+7. Existing user configuration must be preserved unless the user explicitly approves a change.
+8. Resources with uncertain ownership must be preserved.
 
 ---
 
@@ -85,24 +123,25 @@ The core installation provisions a curated Hyprland desktop environment.
 
 | Component | Purpose |
 | --- | --- |
-| **Hyprland** | Wayland compositor |
-| **Waybar** | Status bar |
-| **WezTerm** | Terminal emulator |
-| **Neovim** | Text editor |
-| **bottom** | System resource monitor |
-| **Rofi (Wayland)** | Application launcher |
-| **SwayNotificationCenter** | Notification management |
-| **cliphist** | Clipboard history |
-| **grim, slurp, swappy** | Screenshot utilities |
-| **swww** | Wallpaper management |
-| **Wallust** | Dynamic color generation |
-| **Kvantum** | Qt theme management |
-| **Fastfetch** | System information |
-| **PipeWire, WirePlumber** | Audio management |
-| **Hypridle, Hyprlock** | Idle and screen-lock management |
-| **wl-clipboard** | Wayland clipboard utilities |
+| [Hyprland](https://github.com/hyprwm/Hyprland) | Wayland compositor |
+| [Waybar](https://github.com/Alexays/Waybar) | Status bar |
+| [WezTerm](https://wezfurlong.org/wezterm/) | Terminal emulator |
+| [Neovim](https://neovim.io/) | Text editor |
+| [bottom](https://github.com/ClementTsang/bottom) | System resource monitor |
+| [Rofi](https://github.com/davatorium/rofi) | Application launcher |
+| [SwayNotificationCenter](https://github.com/ErikReider/SwayNotificationCenter) | Notification management |
+| [cliphist](https://github.com/sentriz/cliphist) | Clipboard history |
+| [grim](https://sr.ht/~emersion/grim/), [slurp](https://github.com/emersion/slurp), [swappy](https://github.com/jtheoof/swappy) | Screenshot utilities |
+| [swww](https://github.com/LGFae/swww) | Wallpaper management |
+| [Wallust](https://codeberg.org/explosion-mental/wallust) | Dynamic color generation |
+| [Kvantum](https://github.com/tsujan/Kvantum) | Qt theme management |
+| [Fastfetch](https://github.com/fastfetch-cli/fastfetch) | System information |
+| [PipeWire](https://pipewire.org/) and [WirePlumber](https://pipewire.pages.freedesktop.org/wireplumber/) | Audio management |
+| [Hypridle](https://github.com/hyprwm/hypridle) and [Hyprlock](https://github.com/hyprwm/hyprlock) | Idle and screen-lock management |
+| [wl-clipboard](https://github.com/bugaevc/wl-clipboard) | Wayland clipboard utilities |
 
-> The actual package definitions are maintained in the installation scripts.
+> [!NOTE]
+> The installation scripts are the source of truth for package definitions. This table describes the intended desktop components and does not guarantee that every optional package is installed in every configuration.
 
 ---
 
@@ -112,495 +151,601 @@ The core installation provisions a curated Hyprland desktop environment.
 
 | Requirement | Details |
 | --- | --- |
-| **Operating system** | Arch Linux |
-| **Bash** | 4.4 or newer |
-| **User account** | Regular non-root account |
-| **Privileges** | Working `sudo` access |
-| **Network** | Internet connection |
-| **Package manager** | `pacman` |
-| **Interface** | Interactive terminal and Whiptail |
-| **AUR helper** | Yay or Paru |
+| Operating system | Arch Linux |
+| Shell | Bash 4.4 or newer |
+| User account | Regular non-root account |
+| Privileges | Working `sudo` access |
+| Network | Internet connection |
+| Package manager | `pacman` |
+| Installation interface | Interactive terminal and Whiptail |
+| AUR helper | [Yay](https://github.com/Jguer/yay) or [Paru](https://github.com/Morganamilo/paru), or an available installation path |
+
+The installer is designed for Arch Linux. Other distributions and unverified environments are outside its supported scope.
 
 ### Required Utilities
 
-The installer validates its required system commands before proceeding.
+The installation workflow uses system utilities and may install or validate additional dependencies during preflight. The exact requirements depend on the selected installation modules.
 
-Additional utilities are installed or checked during preflight:
-
-- `libnewt` and `whiptail` for interactive dialogs
-- `pciutils` and `lspci` for hardware detection
-- `git` and `makepkg` for AUR helper installation and package builds
-
-The automatic bootstrap also requires `curl`.
+| Utility | Purpose |
+| --- | --- |
+| `bash` | Installer execution |
+| `sudo` | Privileged operations |
+| `pacman` | Official package management |
+| `git` | Repository operations |
+| `makepkg` | AUR package builds |
+| `whiptail` | Interactive selection interface |
+| `lspci` | Hardware detection |
+| `curl` | Optional bootstrap and downloads |
+| `checkupdates` | Optional update availability checks |
 
 ### Before Installation
 
-- Update your Arch Linux system.
-- Resolve existing `pacman` database or package-manager issues.
-- Back up important personal files and configurations.
-- Ensure your internet connection is working.
-- Verify that your user has `sudo` privileges.
-- Review hardware-specific requirements before selecting optional components.
-- ⚠️ **Do not run the installer or bootstrap as root.**
+- Review your existing Arch Linux installation.
+- Resolve outstanding package-manager issues.
+- Back up important files and configurations.
+- Verify internet connectivity.
+- Confirm that your account has working `sudo` privileges.
+- Check installed kernels and corresponding headers.
+- Review graphics hardware requirements.
+- Review existing display-manager and audio-service configurations.
+- Inspect the repository revision you intend to install.
+
+> [!WARNING]
+> Do **not** run the installer as root. Run it using your regular user account. Individual operations request elevated privileges when necessary.
 
 ---
 
 ## Installation
 
-Choose either automatic or manual installation.
+There are two supported entry points. The recommended method is to clone, inspect, and execute the installer manually. The optional bootstrap automates repository preparation.
 
-### Automatic Installation
+### Recommended: Manual Installation
 
-Run:
+**1. Clone the repository**
+
+```bash
+git clone https://github.com/hetfs/Arch-hyprland.git ~/Arch-Hyprland
+```
+
+**2. Enter the repository**
+
+```bash
+cd ~/Arch-Hyprland
+```
+
+**3. Review the source**
+
+Inspect the installer and relevant modules before execution:
+
+```bash
+less install.sh
+less uninstall.sh
+less install-scripts/Global_functions.sh
+```
+
+Review the [repository](https://github.com/hetfs/Arch-hyprland) and select the intended revision. For reproducible installations, check out a specific reviewed commit:
+
+```bash
+git checkout <reviewed-commit>
+```
+
+**4. Run the installer**
+
+```bash
+bash ./install.sh
+```
+
+**5. Follow the interactive prompts**
+
+The installer performs environment checks, resolves package-management requirements, detects relevant hardware, and presents the available installation options. Review your selections before confirming installation.
+
+### Optional: Automatic Bootstrap
+
+The bootstrap script is an optional convenience entry point:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/hetfs/Arch-hyprland/main/auto-install.sh)
 ```
 
-The bootstrap script:
+The bootstrap can:
 
-1. Validates the Arch Linux environment.
-2. Checks for Git and installs it if necessary.
-3. Clones the repository when no checkout exists.
-4. Fast-forwards an existing clean checkout.
-5. Refuses to modify a checkout containing local changes.
-6. Launches `install.sh`.
+1. Validate the environment.
+2. Install Git when required.
+3. Clone the repository when no checkout exists.
+4. Update an existing clean checkout.
+5. Launch the main installer.
 
-> The bootstrap does **not** stash, reset, rebase, or discard local repository changes.
+It can modify the system when Git installation is necessary and can update existing repository files.
 
-You can also forward installer arguments:
+**Important bootstrap behavior:**
+
+- Existing checkouts with local changes are not automatically modified.
+- The bootstrap does not stash, reset, rebase, or discard local changes.
+- A clean checkout may be updated before the installer starts.
+- Reviewing the bootstrap source remains the user's responsibility.
+
+You can pass installer arguments through the bootstrap:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/hetfs/Arch-hyprland/main/auto-install.sh) --preset presets/default.conf
+bash <(curl -fsSL https://raw.githubusercontent.com/hetfs/Arch-hyprland/main/auto-install.sh) \
+  --preset presets/default.conf
 ```
 
-> 💡 Review [`auto-install.sh`](https://github.com/hetfs/Arch-hyprland/blob/main/auto-install.sh) before executing it.
+> [!TIP]
+> Review [`auto-install.sh`](https://github.com/hetfs/Arch-hyprland/blob/main/auto-install.sh) before execution.
 
-### Manual Installation
+### Installer CLI
 
-1. **Clone the repository:**
+The main installer supports the following documented options:
 
-   ```bash
-   git clone --depth=1 https://github.com/hetfs/Arch-hyprland.git ~/Arch-Hyprland
-   ```
+| Option | Purpose |
+| --- | --- |
+| `--preset PATH` | Load an installation preset |
+| `--aur-helper NAME` | Select the AUR helper |
+| `--dry-run` | Request a dry-run installation |
+| `--yes` | Enable the corresponding non-interactive confirmation behavior |
+| `--non-interactive` | Request non-interactive execution |
+| `--ignore-updates` | Skip the update availability check |
+| `--help` | Display usage information |
 
-2. **Enter the project directory:**
+Consult the current help output for exact argument requirements and compatibility:
 
-   ```bash
-   cd ~/Arch-Hyprland
-   ```
+```bash
+bash ./install.sh --help
+```
 
-3. **Start the installer:**
+Example:
 
-   ```bash
-   bash ./install.sh
-   ```
-
-4. **Follow the interactive prompts.**
-
-The installer checks the environment, evaluates available system updates, resolves an AUR helper, detects relevant hardware, and presents the component selection interface.
+```bash
+bash ./install.sh --preset presets/default.conf
+```
 
 ---
 
 ## Installation Presets
 
-Presets provide initial selections for the interactive installer.
+Presets provide initial feature selections for the installer. They are data-only configuration files containing supported keys and values. The installer must parse and validate them rather than sourcing or executing them as shell scripts.
 
-They are plain configuration files containing `ON` and `OFF` values. They are parsed and validated by the installer and are **never executed or sourced as shell scripts**.
+### Available Presets
 
-| Preset | Description | Status |
-| --- | --- | --- |
-| [`default.conf`](presets/default.conf) | Conservative installation with optional components disabled | ✅ Available |
-| [`minimal.conf`](presets/minimal.conf) | Minimal desktop selection with XDG portal and HETFS dotfiles enabled | ❌ Unavailable |
-| [`gaming.conf`](presets/gaming.conf) | Gaming-oriented selection with hardware and desktop options enabled | ❌ Unavailable |
+| Preset | Purpose |
+| --- | --- |
+| [`default.conf`](presets/default.conf) | Conservative installation defaults |
+| [`minimal.conf`](presets/minimal.conf) | Minimal desktop configuration |
+| [`gaming.conf`](presets/gaming.conf) | Gaming-oriented configuration |
 
-**Using a preset:**
+The actual selections are defined by the preset files in the repository. A preset does not guarantee that every selected feature is supported on every machine; hardware compatibility, dependencies, and module availability must still be validated.
 
-```bash
-bash ./install.sh --preset presets/default.conf
-```
-
-### Current Preset Limitation
-
-> ⚠️ `minimal.conf` and `gaming.conf` are currently **unusable**.
-
-Both presets enable:
-
-```text
-dots=ON
-```
-
-However, the installer requires:
-
-```text
-install-scripts/dotfiles-main.sh
-```
-
-This file is **missing** from the current repository. Consequently, script validation fails before the installation modules execute.
-
-The affected presets should **not** be used until the missing module is implemented.
-
-The currently usable preset is:
+### Using a Preset
 
 ```bash
 bash ./install.sh --preset presets/default.conf
 ```
 
-The default preset keeps the dotfiles option disabled.
+Inspect a preset before using it:
 
-For the separate HETFS desktop configuration, see [HETFS Arch Dotfiles](https://github.com/hetfs/archdotfiles).
+```bash
+cat presets/default.conf
+```
+
+### Preset Rules
+
+- Only supported feature keys are accepted.
+- Values must follow the defined configuration schema.
+- Unknown keys and invalid values must be rejected.
+- Duplicate keys must not silently override previous values.
+- Unavailable modules must not be silently enabled.
+- Explicit user selections must be respected.
+- The default installation must remain conservative.
 
 ---
 
 ## Optional Components
 
-The installer provides additional components through selectable installation modules.
+Optional modules extend the core desktop installation.
 
 | Component | Description |
 | --- | --- |
-| **Bluetooth** | BlueZ installation and Bluetooth service configuration |
-| **Thunar** | File manager, archive integration, and default file-manager configuration |
-| **SDDM** | Display manager installation and service configuration |
-| **Catppuccin SDDM** | Mocha Mauve login theme |
-| **GTK themes** | Catppuccin themes and additional icon collections |
-| **NVIDIA** | NVIDIA graphics driver and Wayland configuration |
-| **Nouveau** | Nouveau driver blacklisting |
-| **XDG portals** | Hyprland and GTK portal backends |
-| **Quickshell** | Desktop shell framework |
-| **Zsh** | Zsh and Oh My Zsh configuration |
-| **Pokémon color scripts** | Terminal customization |
-| **ASUS ROG tools** | ASUS laptop management utilities |
-| **Input group** | Optional input-device permissions |
-| **HETFS dotfiles** | Preconfigured desktop configuration; **currently unavailable** because its installation module is missing |
+| Bluetooth | BlueZ installation and service configuration |
+| Thunar | File manager and supporting integrations |
+| SDDM | Display-manager installation and configuration |
+| Catppuccin SDDM | SDDM login theme |
+| GTK themes | [Catppuccin](https://github.com/catppuccin) themes and icon collections |
+| NVIDIA | NVIDIA graphics driver configuration |
+| Nouveau | Nouveau blacklisting when replacement-driver prerequisites are satisfied |
+| XDG portals | Hyprland and GTK portal integration |
+| Quickshell | Desktop shell framework |
+| Zsh | Zsh and Oh My Zsh installation |
+| Pokémon colorscripts | Optional terminal customization |
+| ASUS ROG | ASUS hardware-management utilities |
+| Input group | Optional input-device permissions |
+| HETFS dotfiles | External [archdotfiles](https://github.com/hetfs/archdotfiles) integration |
 
-> Some options have dependencies or hardware requirements. The installer validates selected components before executing their modules.
-
----
-
-## Implementation Details
-
-### Installer Architecture
-
-The project separates installation orchestration, shared package operations, and individual component configuration.
-
-The main entry point is `install.sh`.
-
-It owns:
-
-- Environment validation
-- User interaction and installation selections
-- Preset parsing and validation
-- Hardware and display-manager detection
-- Installation ordering
-- Logging and output capture
-- Module execution
-- System update policy
-
-`Global_functions.sh` provides shared functionality for:
-
-- Package-name validation
-- Package and package-group verification
-- Pacman installation
-- AUR package installation
-- AUR helper resolution
-- Package removal
-
-Individual modules implement their respective installation and configuration responsibilities.
-
-### Repository Structure
-
-```text
-Arch-hyprland/
-├── assets/
-│   └── fastfetch/
-├── docs/
-├── install-scripts/
-│   ├── 00-base.sh
-│   ├── 01-hypr-pkgs.sh
-│   ├── 02-Final-Check.sh
-│   ├── Global_functions.sh
-│   ├── InputGroup.sh
-│   ├── bluetooth.sh
-│   ├── fonts.sh
-│   ├── gtk_themes.sh
-│   ├── hyprland.sh
-│   ├── nvidia.sh
-│   ├── nvidia_nouveau.sh
-│   ├── pacman.sh
-│   ├── paru.sh
-│   ├── pipewire.sh
-│   ├── quickshell.sh
-│   ├── rog.sh
-│   ├── sddm.sh
-│   ├── sddm_theme.sh
-│   ├── thunar.sh
-│   ├── thunar_default.sh
-│   ├── yay.sh
-│   ├── xdph.sh
-│   ├── zsh.sh
-│   └── zsh_pokemon.sh
-├── presets/
-│   ├── default.conf
-│   ├── gaming.conf
-│   └── minimal.conf
-├── src/
-├── static/
-├── Install-Logs/
-├── auto-install.sh
-├── install.sh
-├── uninstall.sh
-├── LICENSE
-└── README.md
-```
-
-> The directory listing above describes the principal installation modules. It does **not** imply that every module can be executed independently.
-
-### Installation Workflow
-
-The main installer performs the following operations:
-
-1. Validate Bash, Arch Linux, required commands, and user privileges.
-2. Initialize logging and acquire the installer lock.
-3. Check for conflicting PulseAudio packages.
-4. Install or verify Whiptail and hardware-detection utilities.
-5. Check available system updates when `checkupdates` is available.
-6. Load and validate the selected preset.
-7. Resolve the AUR helper.
-8. Detect active display managers and relevant hardware.
-9. Present and validate installation selections.
-10. Verify that every required installation script exists.
-11. Install foundational packages.
-12. Configure `pacman` and the selected AUR helper.
-13. Install Hyprland packages, audio support, fonts, and the compositor.
-14. Execute selected optional modules.
-15. Install missing Fastfetch assets without overwriting existing files.
-16. Perform final package verification.
-
-### Package Management
-
-The installer uses two package-management paths.
-
-**Official Arch Linux repositories**
-
-Packages are installed through:
-
-```bash
-sudo pacman -S --needed --noconfirm package
-```
-
-The shared package functions validate package names, check installation state, and verify installation results.
-
-**Arch User Repository (AUR)**
-
-The installer supports:
-
-- **Yay**
-- **Paru**
-
-If neither helper is available, the installer presents an interactive selection.
-
-The corresponding helper module builds and installs the selected AUR helper using `makepkg` as the regular user.
-
-AUR packages are installed through the selected helper:
-
-```bash
-yay -S --needed --noconfirm package
-```
-
-Or:
-
-```bash
-paru -S --needed --noconfirm package
-```
-
-> ⚠️ AUR build scripts execute code on your system. Review AUR package definitions before building or installing them.
-
-### System Update Policy
-
-The installer does **not** automatically perform:
-
-```bash
-sudo pacman -Syu
-```
-
-It also avoids standalone package database synchronization through:
-
-```bash
-sudo pacman -Sy
-```
-
-When `checkupdates` is available, the installer checks whether updates are pending and asks whether to continue.
-
-If update status cannot be verified, the installer informs the user and requests confirmation before continuing.
-
-**The user remains responsible for maintaining the Arch Linux system.**
-
-### Configuration Handling
-
-Configuration handling is implemented by individual modules rather than a single global backup mechanism.
-
-Examples include:
-
-- Fastfetch assets are copied **without overwriting** existing files.
-- Thunar configuration **preserves** existing user configuration.
-- GTK theme installation **preserves** existing theme directories.
-- Zsh-related modifications have module-specific configuration handling.
-- NVIDIA configuration uses dedicated configuration files and backups for affected bootloader files.
-
-> These protections are module-specific. They do **not** constitute a complete installation backup or transactional rollback system.
+Some features have hardware, package, service, or configuration dependencies. The installer must validate selected modules before executing them. Enabling an option does not establish hardware compatibility or guarantee successful runtime operation.
 
 ---
 
-## Hardware and Compatibility
+## Dotfiles Integration
 
-### NVIDIA
+HETFS Arch-Hyprland integrates with the external configuration repository [hetfs/archdotfiles](https://github.com/hetfs/archdotfiles), which is the source of truth for user-level configuration. Arch-Hyprland does not maintain duplicate copies of those files.
 
-The NVIDIA module:
+### Integration Responsibilities
 
-- Detects NVIDIA hardware
-- Checks GPU compatibility with the open kernel-module driver
-- Uses `nvidia-open-dkms`
-- Installs headers for detected installed kernels
-- Configures DRM modesetting
-- Handles initramfs regeneration when required
-- Configures supported active bootloaders, including GRUB and systemd-boot
-- Creates backups of affected bootloader files before modifying them
+| Operation | Responsibility |
+| --- | --- |
+| Install or verify chezmoi | Arch-Hyprland integration |
+| Initialize the approved source | Arch-Hyprland integration |
+| Verify repository identity | Arch-Hyprland integration |
+| Review pending changes | User, through chezmoi |
+| Maintain configuration templates | archdotfiles |
+| Apply configuration | Explicit user action |
+| Maintain future dotfiles changes | archdotfiles |
 
-> Legacy NVIDIA driver installation is **not** provided by this module.
+### Deployment Workflow
 
-Verify your GPU generation, installed kernels, kernel headers, and bootloader configuration before enabling NVIDIA support.
+1. Verify [chezmoi](https://www.chezmoi.io/) availability.
+2. Initialize the approved external source when appropriate.
+3. Verify the source repository and origin.
+4. Inspect the proposed configuration changes.
+5. Review the output of `chezmoi diff`.
+6. Explicitly approve configuration application.
 
-### Nouveau
+The integration must preserve existing chezmoi sources and user configuration. It must not automatically replace an existing source or silently apply all external configuration.
 
-The Nouveau blacklist option depends on successful NVIDIA driver configuration.
+### Managing Dotfiles After Installation
 
-The module verifies NVIDIA kernel-module availability before blacklisting Nouveau to avoid leaving the system without a usable graphics driver.
+The following commands illustrate the intended user-controlled workflow.
 
-### Audio
+Inspect the current configuration state:
 
-The core installation uses PipeWire and WirePlumber.
+```bash
+chezmoi status
+```
 
-The installer checks for an installed `pulseaudio` package and **stops** when it detects this conflict.
+Review proposed changes:
 
-It does **not** automatically remove PulseAudio.
+```bash
+chezmoi diff
+```
 
-> Resolve the conflict before proceeding.
+After reviewing the changes, apply the configuration:
 
-### SDDM
+```bash
+chezmoi apply
+```
 
-The SDDM module installs the display manager and enables its system service.
+To update the external source, pull and then inspect the differences again:
 
-The parent installer checks for active display managers before presenting the SDDM option.
+```bash
+chezmoi git -- pull
+chezmoi diff
+```
 
-If another display manager is active, SDDM installation is skipped.
+Apply only after reviewing the proposed changes.
 
-The SDDM module does **not**:
+> [!IMPORTANT]
+> External dotfiles deployment is separate from system package installation. Do not assume that selecting the dotfiles integration automatically applies every configuration file.
 
-- Stop or disable another display manager
-- Start SDDM during installation
-- Install the Catppuccin theme
-- Modify existing SDDM configuration
+---
 
-The theme is managed separately through `sddm_theme.sh`.
+## Terminal and Configuration Ecosystem
 
-### GTK Themes
+HETFS Arch-Hyprland uses a modular configuration ecosystem. [WezTerm](https://wezfurlong.org/wezterm/) is the active terminal emulator, and configuration responsibilities are maintained separately.
 
-Catppuccin Mocha Mauve is the default theme flavor.
+| Component | Configuration owner |
+| --- | --- |
+| WezTerm | [wezterm-config](https://github.com/hetfs/wezterm-config) |
+| Shell | [shell-config](https://github.com/hetfs/shell-config) |
+| Neovim | [nvim-config](https://github.com/hetfs/nvim-config) |
+| User dotfiles | [archdotfiles](https://github.com/hetfs/archdotfiles) |
+| System packages | [Arch-Hyprland](https://github.com/hetfs/Arch-hyprland) |
 
-The GTK theme module preserves existing theme directories. **Installing themes does not automatically change the active GTK theme.**
+The installer may install software required by these components, but it must not duplicate their configuration.
+
+### Fastfetch
+
+[Fastfetch](https://github.com/fastfetch-cli/fastfetch) is part of the desktop environment's system-information tooling. Its deployment must respect:
+
+- Existing user configuration.
+- Supported terminal rendering protocols.
+- Image availability.
+- Configuration compatibility.
+- Optional colorscript dependencies.
+
+The installer must not assume that a configuration asset has been deployed successfully when its installation operation failed or was skipped.
 
 ### Zsh
 
-**Installing Zsh does not automatically change the user's login shell.**
+Zsh is an optional shell installation. The installer may install Zsh and supporting components, but changing the user's default login shell remains an explicit opt-in operation. The external shell configuration remains the responsibility of the relevant configuration repositories.
 
-Existing shell configuration is handled by the relevant module.
+---
+
+## Installation Architecture
+
+### Main Installer
+
+The main entry point is `install.sh`. It owns:
+
+- Environment validation.
+- User interaction.
+- Preset loading.
+- Feature selection.
+- Hardware detection.
+- Display-manager detection.
+- Installation ordering.
+- Logging and output capture.
+- Optional module orchestration.
+- System update policy.
+- Final status reporting.
+
+### Shared Functions
+
+The shared library is `install-scripts/Global_functions.sh`. It provides reusable installation functionality, including package validation, installation, verification, and package-management helpers.
+
+Modules must use the canonical shared-library path rather than maintaining duplicate implementations.
+
+### Installation Modules
+
+The `install-scripts/` directory contains the modular installation implementation.
+
+| Category | Responsibilities |
+| --- | --- |
+| Core | Base packages and Hyprland dependencies |
+| Package management | pacman configuration and AUR helpers |
+| Audio | PipeWire and WirePlumber |
+| Hardware | NVIDIA and Nouveau |
+| Display manager | SDDM and its theme |
+| Desktop | Hyprland, themes, portals, and desktop utilities |
+| File management | Thunar and integrations |
+| Shell | Zsh and optional colorscripts |
+| Additional hardware | ASUS ROG and input permissions |
+| Verification | Final installation checks |
+
+Individual modules are orchestrated by the parent installer. They should not be assumed to be independently executable.
+
+### Installation Workflow
+
+1. Validate the environment.
+2. Initialize logging and installation coordination.
+3. Check required utilities and prerequisites.
+4. Load and validate the selected preset.
+5. Resolve package-management requirements.
+6. Detect relevant hardware and existing services.
+7. Present installation selections.
+8. Validate selected feature availability.
+9. Install foundational packages.
+10. Configure package-management components.
+11. Install Hyprland and its supporting packages.
+12. Install audio and font components.
+13. Execute selected optional modules.
+14. Deploy applicable Fastfetch assets.
+15. Perform final verification.
+16. Report the installation outcome.
+
+The exact execution order is defined by `install.sh`.
+
+---
+
+## Hardware and System Integration
+
+### NVIDIA
+
+The NVIDIA integration handles supported NVIDIA configurations. Review the following before selecting it:
+
+- GPU generation.
+- Driver compatibility.
+- Installed kernels.
+- Matching kernel headers.
+- Kernel-module build requirements.
+- Initramfs tooling.
+- Bootloader configuration.
+- Existing driver configuration.
+
+Package installation does not prove that the driver will load successfully or that a graphical session will start. Driver installation, module build, module loading, and graphical session verification are separate stages.
+
+### Nouveau
+
+Nouveau blacklisting is an optional hardware configuration operation. It must not proceed unless the replacement NVIDIA driver is available for the applicable kernels.
+
+The operation must account for:
+
+- Existing blacklist configuration.
+- NVIDIA module availability.
+- Kernel coverage.
+- Initramfs configuration.
+- Backup and restoration.
+- Recovery after failed changes.
+
+### Audio
+
+The core desktop uses PipeWire and WirePlumber. The installer must identify conflicting audio packages and avoid silently removing existing audio configurations. Resolve any detected package conflicts before continuing.
+
+### SDDM
+
+SDDM is an optional display manager. The installer must account for existing display-manager services and avoid silently replacing an active display-manager configuration.
+
+The SDDM installation and Catppuccin theme are separate responsibilities. Service state must be verified rather than inferred from package installation.
+
+### GTK Themes
+
+The theme integration provides Catppuccin-based desktop appearance options. Installing themes does not necessarily change the active GTK theme. Existing theme directories and user preferences must be preserved according to the module's ownership policy.
+
+### Zsh Default Shell
+
+Installing Zsh does not automatically change the default login shell. The default policy remains:
+
+```bash
+SET_DEFAULT_SHELL=false
+```
+
+Changing the login shell requires explicit user authorization.
 
 ### ASUS ROG
 
-The ROG module requires the supported OGC `pacman` repository to be configured and synchronized.
-
-It installs ASUS hardware-management utilities and checks for potential power-profile service conflicts.
-
-> Enable this option **only** on supported ASUS ROG hardware.
+The ASUS ROG module provides optional hardware-management integration. It has repository and hardware prerequisites. Enable it only on compatible ASUS hardware after reviewing its dependencies.
 
 ### Input Group
 
-The input-group option adds the current user to the `input` group when necessary.
+The input-group option changes user membership in the `input` group. This can grant access to input devices and has security implications.
 
-> Membership can grant access to input devices. Enable it **only** when you understand and accept the associated permissions.
+> [!CAUTION]
+> Enable this option only when the additional permissions are required and understood.
+
+---
+
+## Package Management and Update Policy
+
+The installer uses two package-management paths.
+
+### Official Arch Repositories
+
+Official packages are installed through `pacman`. The shared package functions are responsible for common operations such as:
+
+- Package-name validation.
+- Package availability checks.
+- Installed-package detection.
+- Installation.
+- Result verification.
+
+Example:
+
+```bash
+sudo pacman -S --needed package
+```
+
+### Arch User Repository
+
+The installer supports [Yay](https://github.com/Jguer/yay) and [Paru](https://github.com/Morganamilo/paru). The selected helper handles AUR package installation.
+
+```bash
+yay -S --needed package
+# or
+paru -S --needed package
+```
+
+> [!WARNING]
+> AUR packages can execute build scripts on your system. Review their build definitions and dependencies before installation.
+
+### System Update Policy
+
+The installer does **not** automatically perform a full system upgrade. It avoids using standalone `sudo pacman -Sy`, and it does not silently perform `sudo pacman -Syu`.
+
+When update information is available, the installer can notify the user and request a decision. The user remains responsible for maintaining the Arch Linux installation.
+
+---
+
+## Configuration and Resource Ownership
+
+Preserving existing configuration is a core project requirement. Different modules may use different configuration strategies depending on resource ownership.
+
+### Ownership Categories
+
+| Resource | Policy |
+| --- | --- |
+| Installer-owned system packages | Managed by installation modules |
+| Installer-created system configuration | Managed according to documented module policy |
+| Existing system configuration | Preserve unless explicitly authorized |
+| User dotfiles | Owned by archdotfiles |
+| Shell configuration | Owned by shell-config |
+| Neovim configuration | Owned by nvim-config |
+| WezTerm configuration | Owned by wezterm-config |
+| Unknown resources | Preserve |
+
+### Configuration Safety
+
+The installer must:
+
+- Validate destination paths.
+- Check symbolic links before modifying files.
+- Preserve existing user configuration.
+- Avoid overwriting unrelated files.
+- Use backups where required.
+- Report skipped operations.
+- Distinguish successful changes from failed operations.
+
+Configuration preservation is module-specific. The project does not claim that every installation operation is transactional or automatically reversible.
 
 ---
 
 ## Uninstallation
 
-Run the uninstaller from the repository root:
+The project provides a selective uninstaller:
 
 ```bash
 bash ./uninstall.sh
 ```
 
-The uninstaller provides an interactive workflow for selecting packages and configuration directories.
+It allows users to select supported packages and configuration directories for removal. The current uninstaller uses explicit allowlists rather than a complete installation manifest.
+
+### Available Operations
+
+| Option | Purpose |
+| --- | --- |
+| `--list` | List supported removal targets |
+| `--dry-run` | Preview removal operations |
+| `--packages` | Select package removal |
+| `--directories` | Select configuration-directory removal |
+| `--purge` | Enable permanent configuration deletion |
+| `--yes` | Confirm supported non-interactive operations |
+
+Check the current help output for exact usage:
+
+```bash
+bash ./uninstall.sh --help
+```
 
 ### Package Removal
 
-The uninstaller maintains an explicit package allowlist.
-
-Supported package selections include:
-
-- **Core desktop:** `hyprland`, `hypridle`, `hyprlock`
-- **Terminal and editor:** `wezterm`, `neovim`, `bottom`
-- **Desktop utilities:** `waybar`, `rofi-wayland`, `swaync`, `swww`, `cliphist`, `grim`, `slurp`, `swappy`, `wl-clipboard`
-- **Themes and appearance:** `kvantum`, `qt5ct`, `qt6ct`, `wallust`, `nwg-look`
-- **Media and system utilities:** `cava`, `fastfetch`, `brightnessctl`, `imagemagick`, `mpv`, `playerctl`, `pavucontrol`, `pamixer`, `nvtop`, `yt-dlp`
-- **Additional applications and supporting packages:** `thunar`, `thunar-archive-plugin`, `thunar-volman`, `tumbler`, `xarchiver`, `ffmpegthumbnailer`, `network-manager-applet`, `nwg-displays`, `mousepad`, `mpv-mpris`, `pokemon-colorscripts-git`, `pyprland`, `qalculate-gtk`, `yad`, `wlogout`, `hyprpolkitagent`, `xdg-desktop-portal-hyprland`
-
-Only explicitly selected packages are processed.
-
-Package removal uses:
+The uninstaller uses an explicit package allowlist and pacman's dependency-resolution behavior:
 
 ```bash
-sudo pacman -Rns --noconfirm package
+sudo pacman -Rns package
 ```
 
-> ⚠️ Review the `pacman` transaction and its dependency-removal list before proceeding.
+Review the proposed package transaction before confirming it. The uninstaller does not perform a separate global orphan-removal operation.
 
-### Configuration Directory Removal
+### Configuration Removal
 
-The uninstaller supports selective removal of the following directories under `~/.config`:
+The uninstaller supports selected configuration directories under `~/.config/`.
 
-```text
-hypr/   waybar/   wezterm/   nvim/   rofi/   swaync/   thunar/   fastfetch/   swww/   kitty/
-```
-
-Only directories selected by the user are targeted.
-
-The uninstaller refuses symbolic-link configuration targets and does **not** remove the entire `~/.config` directory.
-
-### Removal Workflow
-
-1. Confirm that you want to start the uninstaller.
-2. Select packages using the Whiptail checklist.
-3. Select configuration directories.
-4. Review the complete selection summary.
-5. Confirm the removal operation.
-6. Authenticate with `sudo` when package removal is selected.
-7. Review the final operation summary and log.
-
-> Cancellation before final confirmation does **not** perform removal operations.
+- Configuration removal uses backups by default.
+- Permanent deletion requires the explicit `--purge` option.
+- Symbolic-link targets are rejected by the current safety checks.
 
 ### Uninstallation Limitations
 
-Uninstallation is **selective**, not a complete system rollback.
+Uninstallation is selective. It is **not** a complete system rollback. The current implementation does not guarantee:
 
-The uninstaller:
+- Complete attribution of every installed package.
+- Restoration of every modified system configuration.
+- Restoration of bootloader state.
+- Restoration of all initramfs changes.
+- Reversal of every service operation.
+- Removal of all resources created during installation.
 
-- Does **not** automatically remove orphaned packages
-- Does **not** restore previous system configurations
-- Does **not** reverse every service or hardware configuration change
-- Does **not** restore bootloader or initramfs state
-- Does **not** remove unselected packages or configuration directories
+Resources with uncertain ownership must not be removed automatically.
 
-> The package allowlist is not an exact record of every package installed by the installer. Review the selections carefully before confirming removal.
+---
+
+## Dry-Run and Safety
+
+The main installer provides a `--dry-run` option. Dry-run behavior must be evaluated according to the actual capabilities of each module, and a dry-run must not be assumed safe merely because a module accepts the argument.
+
+The intended contract is that dry-run previews planned operations without performing persistent installation changes. It must not silently:
+
+- Install or remove packages.
+- Modify system configuration.
+- Modify user configuration.
+- Enable or disable services.
+- Rebuild initramfs.
+- Modify bootloader configuration.
+- Update installation records.
+- Perform destructive operations.
+
+The parent installer's logging infrastructure is a documented exception. Dry-run output must clearly distinguish planned operations from completed operations.
+
+> [!NOTE]
+> Dry-run coverage is module-specific and must be verified through automated testing. Do not interpret a skipped module as a successful dry-run.
 
 ---
 
@@ -608,123 +753,206 @@ The uninstaller:
 
 ### Installation Logs
 
-Installation logs are stored in:
+Installation logs are managed by the parent installer. The logging implementation is responsible for:
 
-```text
-Install-Logs/
-```
+- Recording installation operations.
+- Capturing relevant output.
+- Reporting module failures.
+- Providing diagnostic information.
+- Protecting log files.
+- Handling cleanup.
 
-The installer creates timestamped session logs and protects its log files with restricted permissions.
-
-It also uses a lock file to prevent multiple installer instances from running simultaneously.
-
-Old installation logs are subject to best-effort rotation after **30 days**.
-
-### Uninstallation Logs
-
-Uninstallation logs are stored in:
-
-```text
-~/.hyprland-uninstall-logs/
-```
-
-Each uninstallation creates a timestamped log recording selected operations, skipped items, failures, and the final summary.
+Check the current installer implementation for the actual log location and retention behavior.
 
 ### Troubleshooting Checklist
 
-When installation fails, check:
+If installation fails, review:
 
-- Your Arch Linux installation and Bash version
-- Your `sudo` permissions
-- Network connectivity and configured repositories
-- The availability of the selected AUR helper
-- Installed kernel headers and hardware compatibility
-- Existing PulseAudio packages
-- Active display-manager services
-- The selected preset and its component dependencies
-- The latest installation log
+1. The error message and failing module.
+2. Bash and Arch Linux compatibility.
+3. `sudo` privileges.
+4. Network connectivity.
+5. Configured pacman repositories.
+6. AUR helper availability.
+7. Kernel headers and hardware compatibility.
+8. Existing display-manager services.
+9. Audio package conflicts.
+10. Preset validity and feature dependencies.
+11. Relevant installation logs.
 
 When reporting an issue, include:
 
-- The command used to launch the installer
-- The selected preset and optional components
-- The relevant error output
-- The corresponding installation log
+- Repository revision.
+- Installation command.
+- Selected preset.
+- Selected optional features.
+- Relevant error output.
+- Relevant log excerpts.
 
-> ⚠️ Remove usernames, personal paths, tokens, and other sensitive information before sharing logs publicly.
+> [!CAUTION]
+> Remove usernames, personal paths, tokens, and other sensitive information before sharing logs publicly.
 
 ---
 
-## Development
+## Development and Testing
 
-Contributions are welcome.
+Contributions are welcome. The project follows a milestone-based engineering process. Changes should be focused, reviewable, and supported by appropriate validation.
 
-### Validate Shell Syntax
+### Repository Setup
 
-Run the syntax checks from the repository root:
+```bash
+git clone https://github.com/hetfs/Arch-hyprland.git
+cd Arch-hyprland
+```
+
+### Bash Syntax Validation
 
 ```bash
 bash -n install.sh
 bash -n uninstall.sh
 bash -n auto-install.sh
-bash -n install-scripts/*.sh
 ```
 
-### Run ShellCheck
-
-Install ShellCheck if necessary, then run:
+Validate installation modules:
 
 ```bash
-shellcheck install.sh uninstall.sh auto-install.sh install-scripts/*.sh
+find install-scripts -type f -name '*.sh' -print0 |
+  while IFS= read -r -d '' file; do
+    bash -n "$file" || exit 1
+  done
 ```
 
-### Testing Recommendations
+### ShellCheck
 
-Test changes in an Arch Linux **virtual machine** before applying them to a production installation.
+Install [ShellCheck](https://www.shellcheck.net/) using your preferred package-management method, then run:
 
-Use a VM snapshot to make it easier to restore the test environment after installation experiments.
+```bash
+shellcheck install.sh uninstall.sh auto-install.sh
+```
 
-For meaningful testing:
+For installation modules:
 
-- Test preset parsing and invalid configuration handling
-- Verify missing-module detection
-- Check official repository and AUR package handling
-- Verify package installation results
-- Test hardware-dependent modules on supported hardware
-- Verify service activation and configuration changes
-- Exercise uninstaller selection and cancellation paths
-- Check that existing user configuration is preserved where the module promises preservation
+```bash
+find install-scripts -type f -name '*.sh' -print0 |
+  xargs -0 shellcheck
+```
 
-> Individual installation scripts should **not** automatically be treated as standalone commands. The main installer supplies execution order, shared package functions, and the selected AUR helper.
->
-> Review each module's usage instructions and requirements before testing it independently.
->
-> Syntax validation and ShellCheck do **not** replace functional installation testing.
+### Testing Requirements
+
+Changes should be validated according to their impact.
+
+| Change | Required validation |
+| --- | --- |
+| Preset changes | Schema and feature-availability validation |
+| Shared functions | Unit and integration tests |
+| Installation modules | Syntax, ShellCheck, and controlled execution tests |
+| Package operations | Command-wrapper and package-state tests |
+| Service operations | Isolated service-state tests |
+| Configuration changes | Ownership, preservation, and restoration tests |
+| Hardware modules | Hardware compatibility and recovery tests |
+| Uninstaller | Removal previews, backup, and restoration tests |
+| Dry-run behavior | Filesystem and command-side-effect verification |
+| Documentation | Vale and Markdown linting |
+
+### Integration Testing
+
+Test the parent installer and its modules together. Important scenarios include:
+
+- Valid and invalid presets.
+- Missing optional modules.
+- Shared-library loading.
+- Package-manager failures.
+- AUR helper failures.
+- Existing user configuration.
+- Dotfiles source initialization.
+- `chezmoi diff` review.
+- Cancellation and confirmation paths.
+- Interrupted operations.
+- Uninstaller previews.
+- Cleanup failures.
+
+### System Testing
+
+Use disposable Arch Linux virtual machines for operations that affect:
+
+- System packages.
+- Services.
+- Kernel modules.
+- Initramfs.
+- Display managers.
+- System-wide configuration.
+
+> [!WARNING]
+> Do not use a production system as the primary environment for destructive integration tests.
+
+### Contribution Principles
+
+- Preserve established architecture.
+- Keep module responsibilities focused.
+- Reuse shared functions.
+- Respect external configuration ownership.
+- Avoid unrelated file modifications.
+- Preserve existing user state.
+- Add tests for new behavior.
+- Update documentation when implementation changes.
+- Report unverified behavior honestly.
+
+---
+
+## Documentation
+
+Project documentation is maintained under [`docs/`](docs/). The architecture documentation specification defines the expected documentation structure and responsibilities.
+
+| Document | Purpose |
+| --- | --- |
+| [`docs/architecture/documents.md`](docs/architecture/documents.md) | Documentation structure and authoring requirements |
+| [`docs/architecture/roadmap.md`](docs/architecture/roadmap.md) | Engineering roadmap |
+| [`docs/architecture/overview.md`](docs/architecture/overview.md) | System architecture |
+| [`docs/architecture/installer-flow.md`](docs/architecture/installer-flow.md) | Installation execution flow |
+| [`docs/architecture/feature-module-map.md`](docs/architecture/feature-module-map.md) | Feature-to-module mapping |
+| [`docs/development/engineering-findings.md`](docs/development/engineering-findings.md) | Verified engineering findings |
+
+The canonical roadmap is intended to move to `docs/roadmap.md`. Until that migration is completed, use the existing roadmap location.
+
+Documentation must describe verified implementation behavior. Planned functionality and known limitations must remain clearly identified.
 
 ---
 
 ## References
 
-| Reference | Purpose |
+### HETFS Projects
+
+| Project | Description |
 | --- | --- |
-| [HETFS Arch-Hyprland](https://github.com/hetfs/Arch-hyprland) | Main installer repository |
-| [HETFS Hyprland-Dots](https://github.com/hetfs/Hyprland-Dots) | Separate HETFS desktop configuration project |
-| [Hyprland](https://hyprland.org/) | Upstream Wayland compositor |
-| [Hyprland Wiki](https://wiki.hyprland.org/) | Configuration, installation, and troubleshooting documentation |
-| [Arch Linux](https://archlinux.org/) | Official distribution and package repositories |
-| [Arch Wiki](https://wiki.archlinux.org/) | System administration and package-management documentation |
-| [Catppuccin GTK](https://github.com/catppuccin/gtk) | GTK theme source |
-| [Catppuccin SDDM](https://github.com/catppuccin/sddm) | SDDM login theme source |
-| [JaKooLit GTK Themes and Icons](https://github.com/JaKooLit) | Additional GTK themes and icon resources |
+| [HETFS Arch-Hyprland](https://github.com/hetfs/Arch-hyprland) | Main Arch Linux installer |
+| [HETFS archdotfiles](https://github.com/hetfs/archdotfiles) | User-level dotfiles and chezmoi management |
+| [HETFS shell-config](https://github.com/hetfs/shell-config) | Shell configuration |
+| [HETFS nvim-config](https://github.com/hetfs/nvim-config) | Neovim configuration |
+| [HETFS wezterm-config](https://github.com/hetfs/wezterm-config) | WezTerm configuration |
+
+### Upstream Projects
+
+| Project | Description |
+| --- | --- |
+| [Arch Linux](https://archlinux.org/) | Linux distribution |
+| [Arch Wiki](https://wiki.archlinux.org/) | System administration documentation |
+| [Hyprland](https://github.com/hyprwm/Hyprland) | Wayland compositor |
+| [WezTerm](https://wezfurlong.org/wezterm/) | Terminal emulator |
+| [chezmoi](https://www.chezmoi.io/) | Dotfiles management |
+| [Yay](https://github.com/Jguer/yay) | AUR helper |
+| [Paru](https://github.com/Morganamilo/paru) | AUR helper |
+| [Catppuccin](https://github.com/catppuccin) | Color scheme and themes |
 
 ---
 
 ## License
 
-This project is distributed under the **GNU General Public License v3.0 (GPL-3.0)**.
-
-See the [LICENSE](LICENSE) file for the complete license terms.
+HETFS Arch-Hyprland is distributed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for the complete license terms.
 
 ---
 
-**HETFS LTD.** *Code for a Brighter Future.*
+<p align="center">
+  <strong>HETFS LTD.</strong>
+  <br />
+  <em>Code for a Brighter Future.</em>
+</p>
