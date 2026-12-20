@@ -1,20 +1,25 @@
+
 # Dependencies
-/node_modules
+/node_modules/
 
 # Production
-/build
+/build/
 
 # Generated files
-.docusaurus
-.cache-loader
+.docusaurus/
+.cache-loader/
 
-# Misc
+# Installer runtime data
+/Install-Logs/
+
+# Miscellaneous
 .DS_Store
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env
+.env.*
+!.env.example
+!.env.template
 
+# Package manager logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
