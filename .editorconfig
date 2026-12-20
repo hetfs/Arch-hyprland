@@ -1,0 +1,114 @@
+# ┌───┐ ┌───┐ ┌───┐ ┌───┐ ┌───┐
+# │ H │ │ E │ │ T │ │ F │ │ S │
+# └───┘ └───┘ └───┘ └───┘ └───┘
+# ===========================================================
+# HETFS LTD. Code for a Brighter Future
+# https://github.com/hetfs/dotfiles
+# ===========================================================
+#
+# EditorConfig Reference:
+# https://editorconfig.org
+# https://spec.editorconfig.org/
+# ===========================================================
+
+root = true
+
+# -----------------------------------------------------------
+# Global Defaults
+# -----------------------------------------------------------
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+max_line_length = 160
+
+# -----------------------------------------------------------
+# Python, C, C++, and Grammar Files
+# -----------------------------------------------------------
+[*.{py,c,cpp,h,gram}]
+indent_style = space
+indent_size = 4
+
+# -----------------------------------------------------------
+# reStructuredText
+# -----------------------------------------------------------
+[*.rst]
+indent_style = space
+indent_size = 3
+
+# -----------------------------------------------------------
+# JavaScript, TypeScript, CSS, and Frontend Files
+# -----------------------------------------------------------
+[*.{js,jsx,ts,tsx,css,less,sass,scss,vue}]
+indent_style = space
+indent_size = 2
+
+# -----------------------------------------------------------
+# YAML and Markdown
+# -----------------------------------------------------------
+[*.{yml,yaml,md}]
+indent_style = space
+indent_size = 2
+
+# -----------------------------------------------------------
+# Bash and POSIX Shell
+# -----------------------------------------------------------
+[*.{sh,bash}]
+indent_style = space
+indent_size = 4
+switch_case_indent = true
+binary_next_line = true
+
+[.bashrc]
+indent_style = space
+indent_size = 4
+
+
+[.bash_profile]
+indent_style = space
+indent_size = 4
+
+[.profile]
+indent_style = space
+indent_size = 4
+
+# -----------------------------------------------------------
+# PowerShell
+# -----------------------------------------------------------
+[*.{ps1,psm1,psd1}]
+indent_style = space
+indent_size = 4
+
+# -----------------------------------------------------------
+# Lua
+# -----------------------------------------------------------
+[*.lua]
+indent_style = space
+indent_size = 2
+
+# -----------------------------------------------------------
+# Go
+# -----------------------------------------------------------
+[*.go]
+indent_style = tab
+
+# -----------------------------------------------------------
+# Make and Git Module Files
+# -----------------------------------------------------------
+[Makefile]
+indent_style = tab
+
+[.gitmodules]
+indent_style = tab
+
+# -----------------------------------------------------------
+# Go Module Files
+# -----------------------------------------------------------
+[go.mod]
+indent_style = tab
+
+[go.sum]
+indent_style = tab
