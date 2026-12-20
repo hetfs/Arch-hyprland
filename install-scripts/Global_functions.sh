@@ -6,12 +6,12 @@
 # Minimum Bash: 4.4
 #
 # Responsibilities:
-#   - Terminal message colors
-#   - Package and package-group validation
-#   - Package and package-group state checks
-#   - Pacman and AUR package installation
-#   - Package removal
-#   - AUR helper resolution
+#   - Terminal message colors.
+#   - Package and package-group validation.
+#   - Package and package-group state checks.
+#   - Pacman and AUR package installation.
+#   - Package removal.
+#   - AUR helper resolution.
 #
 # Ownership:
 #   - Parent installer owns logging and orchestration.
@@ -19,31 +19,20 @@
 #   - This library does not change shell options or traps.
 #   - This library does not perform full system upgrades.
 #
-# API note:
-#   - run_package_command takes a leading action verb:
-#       run_package_command "<verb>" "<package>" <command...>
-#     This consolidates progress output in one place so callers
-#     do not duplicate "Installing X" messages.
+# API:
+#   run_package_command "<verb>" "<package>" <command...>
 #
-# Dry-run note:
+# Dry-run:
 #   - This library does not implement dry-run behavior.
-#   - A module must not call install_* / uninstall_package during
-#     dry-run unless the module itself implements a dry-run path.
-#   - Do not add a hidden dry-run skip to these functions based on
-#     an environment variable; keep the decision at the caller.
+#   - Callers must prevent package mutations during dry-run.
+#   - No hidden environment-variable-based dry-run behavior exists.
 #
 
 # ============================================================
 # Terminal colors
 # ============================================================
 
-# Severity label defaults.
-#
-# These are plain-text tags so that labels remain visible in
-# logs, CI, and non-interactive pipelines where color output
-# is not emitted. initialize_global_colors() overrides them
-# with colorized equivalents when the current stdout supports
-# color.
+# Plain-text defaults remain readable in logs and CI.
 OK="[OK]"
 ERROR="[ERROR]"
 NOTE="[NOTE]"
@@ -62,14 +51,15 @@ RESET=""
 
 initialize_global_colors() {
     [[ -t 1 ]] || return 0
-    [[ -n "${TERM:-}" && "$TERM" != "dumb" ]] || return 0
+    [[ -n "${TERM:-}" && "${TERM}" != "dumb" ]] || return 0
     command -v tput >/dev/null 2>&1 || return 0
 
     local colors
     local green red yellow blue cyan magenta reset orange=""
 
     colors="$(tput colors 2>/dev/null)" || return 0
-    [[ "$colors" =~ ^[0-9]+$ ]] || return 0
+
+    [[ "${colors}" =~ ^[0-9]+$ ]] || return 0
     (( colors >= 8 )) || return 0
 
     green="$(tput setaf 2 2>/dev/null)" || return 0
@@ -91,14 +81,14 @@ initialize_global_colors() {
     WARN="${red}[WARN]${reset}"
     CAT="${cyan}[ACTION]${reset}"
 
-    MAGENTA="$magenta"
-    ORANGE="$orange"
-    WARNING="$red"
-    YELLOW="$yellow"
-    GREEN="$green"
-    BLUE="$blue"
-    SKY_BLUE="$cyan"
-    RESET="$reset"
+    MAGENTA="${magenta}"
+    ORANGE="${orange}"
+    WARNING="${red}"
+    YELLOW="${yellow}"
+    GREEN="${green}"
+    BLUE="${blue}"
+    SKY_BLUE="${cyan}"
+    RESET="${reset}"
 
     return 0
 }
@@ -113,14 +103,15 @@ initialize_global_colors
 validate_package_name() {
     local package="${1:-}"
 
-    if [[ -z "$package" ]]; then
-        printf '%s\n' "${ERROR} Package name cannot be empty." >&2
+    if [[ -z "${package}" ]]; then
+        printf '%s\n' \
+            "${ERROR} Package name cannot be empty." >&2
         return 1
     fi
 
     # Accept normal Arch package and group names.
     # Reject whitespace, options, paths, and shell metacharacters.
-    if [[ ! "$package" =~ ^[A-Za-z0-9][A-Za-z0-9@._+-]*$ ]]; then
+    if [[ ! "${package}" =~ ^[A-Za-z0-9][A-Za-z0-9@._+-]*$ ]]; then
         printf '%s\n' \
             "${ERROR} Invalid package or group name: ${package}" >&2
         return 1
@@ -136,45 +127,47 @@ validate_package_name() {
 is_package_installed() {
     local package="${1:-}"
 
-    validate_package_name "$package" || return 1
+    validate_package_name "${package}" || return 1
 
-    pacman -Qq -- "$package" >/dev/null 2>&1
+    pacman -Qq -- "${package}" >/dev/null 2>&1
 }
 
 is_group_installed() {
     local group="${1:-}"
     local members
     local member
+    local member_count=0
 
-    validate_package_name "$group" || return 1
+    validate_package_name "${group}" || return 1
 
-    # Query existing sync databases.
+    # Query the existing sync databases.
     # This does not synchronize or refresh package databases.
     #
-    # Because group membership is read from the current sync
-    # databases, results may reflect stale metadata if the
-    # databases have not been refreshed. That is intentional:
-    # this library never performs system upgrades or database
-    # synchronization.
-    #
-    # Note: -Sgq outputs group members only, not the group name
-    # itself. If a member happens to share the group's own name,
-    # the pacman -Qq check below will still succeed for it.
-    members="$(pacman -Sgq "$group" 2>/dev/null)" || return 1
+    # Group membership can therefore be stale if the local
+    # sync databases have not been refreshed.
+    members="$(pacman -Sgq "${group}" 2>/dev/null)" || return 1
 
-    [[ -n "$members" ]] || return 1
+    [[ -n "${members}" ]] || return 1
 
-    # A group is complete only when all current members
-    # are installed locally.
+    # A group is considered installed only when every member
+    # reported by pacman is installed locally.
     while IFS= read -r member; do
-        [[ -n "$member" ]] || continue
+        [[ -n "${member}" ]] || continue
 
-        if ! pacman -Qq -- "$member" >/dev/null 2>&1; then
+        # Reject unexpected output instead of passing it
+        # to another package-manager query.
+        if [[ ! "${member}" =~ ^[A-Za-z0-9][A-Za-z0-9@._+-]*$ ]]; then
             return 1
         fi
-    done <<< "$members"
 
-    return 0
+        (( member_count += 1 ))
+
+        if ! pacman -Qq -- "${member}" >/dev/null 2>&1; then
+            return 1
+        fi
+    done <<< "${members}"
+
+    (( member_count > 0 ))
 }
 
 # Compatibility function for scripts using is_installed.
@@ -182,13 +175,13 @@ is_group_installed() {
 is_installed() {
     local name="${1:-}"
 
-    validate_package_name "$name" || return 1
+    validate_package_name "${name}" || return 1
 
-    if is_package_installed "$name"; then
+    if is_package_installed "${name}"; then
         return 0
     fi
 
-    is_group_installed "$name"
+    is_group_installed "${name}"
 }
 
 # ============================================================
@@ -208,12 +201,13 @@ require_not_root() {
 require_command() {
     local command_name="${1:-}"
 
-    if [[ -z "$command_name" ]]; then
-        printf '%s\n' "${ERROR} Command name cannot be empty." >&2
+    if [[ -z "${command_name}" ]]; then
+        printf '%s\n' \
+            "${ERROR} Command name cannot be empty." >&2
         return 1
     fi
 
-    if ! command -v "$command_name" >/dev/null 2>&1; then
+    if ! command -v "${command_name}" >/dev/null 2>&1; then
         printf '%s\n' \
             "${ERROR} Required command not found: ${command_name}" >&2
         return 1
@@ -229,7 +223,7 @@ require_command() {
 aur_helper_cmd() {
     local helper="${HETFS_AUR_HELPER:-}"
 
-    if [[ -z "$helper" ]]; then
+    if [[ -z "${helper}" ]]; then
         if command -v paru >/dev/null 2>&1; then
             helper="paru"
         elif command -v yay >/dev/null 2>&1; then
@@ -241,7 +235,7 @@ aur_helper_cmd() {
         fi
     fi
 
-    case "$helper" in
+    case "${helper}" in
         yay|paru)
             ;;
         *)
@@ -251,26 +245,25 @@ aur_helper_cmd() {
             ;;
     esac
 
-    require_command "$helper" || return 1
+    require_command "${helper}" || return 1
 
-    printf '%s\n' "$helper"
+    printf '%s\n' "${helper}"
 }
 
 # Compatibility variable for existing installation scripts.
-# New scripts should call aur_helper_cmd.
 #
-# Note: ISAUR is resolved once at library load time and will NOT
-# pick up an AUR helper installed later in the same shell session.
-# Prefer aur_helper_cmd for anything that runs after bootstrap.
+# ISAUR is a snapshot taken when this library is sourced.
+# It does not automatically update if an AUR helper is installed
+# later in the same shell session.
 #
-# ISAUR only ever holds a supported helper name (yay or paru), or
-# the empty string. HETFS_AUR_HELPER values that are not supported
-# are ignored here to stay consistent with aur_helper_cmd().
+# New scripts should use aur_helper_cmd instead.
 ISAUR=""
 
 case "${HETFS_AUR_HELPER:-}" in
     yay|paru)
-        ISAUR="$HETFS_AUR_HELPER"
+        if command -v "${HETFS_AUR_HELPER}" >/dev/null 2>&1; then
+            ISAUR="${HETFS_AUR_HELPER}"
+        fi
         ;;
     "")
         if command -v paru >/dev/null 2>&1; then
@@ -287,23 +280,14 @@ esac
 
 # show_progress <verb> <package>
 #
-# <verb> is a short phrase such as "Installing package or group",
-# "Installing AUR package via paru", or "Removing package".
-#
-# Progress messages are always printed, even when stdout is not a
-# terminal. The parent installer runs modules through:
-#
-#   bash "$script_path" 2>&1 | tee -a "$LOG"
-#
-# where stdout is a pipe. Suppressing progress on non-TTY would
-# silence it during normal installer execution. The parent already
-# decides what to capture and where to send it.
+# Progress messages are always printed, including when stdout
+# is captured by the parent installer.
 show_progress() {
     local verb="${1:-Working}"
     local package_name="${2:-}"
 
     printf '%s %s: %s%s%s ...\n' \
-        "$NOTE" "$verb" "$YELLOW" "$package_name" "$RESET"
+        "${NOTE}" "${verb}" "${YELLOW}" "${package_name}" "${RESET}"
 
     return 0
 }
@@ -314,13 +298,8 @@ show_progress() {
 
 # run_package_command <verb> <package> <command...>
 #
-# Runs the command in the foreground, printing a single progress
-# line first. The parent installer captures child output using:
-#
-#   bash "$script" 2>&1 | tee -a "$LOG"
-#
-# Keeping the command in the foreground preserves its exit status
-# and avoids background-process lifecycle bugs.
+# Runs the command in the foreground.
+# Preserves its exit status.
 run_package_command() {
     if (( $# < 3 )); then
         printf '%s\n' \
@@ -330,15 +309,16 @@ run_package_command() {
 
     local verb="$1"
     local package_name="$2"
+
     shift 2
 
-    if [[ -z "$package_name" ]]; then
+    if [[ -z "${package_name}" ]]; then
         printf '%s\n' \
             "${ERROR} Command package name cannot be empty." >&2
         return 2
     fi
 
-    show_progress "$verb" "$package_name"
+    show_progress "${verb}" "${package_name}"
 
     "$@"
 }
@@ -351,19 +331,19 @@ install_package_pacman() {
     local package="${1:-}"
     local rc
 
-    validate_package_name "$package" || return 1
+    validate_package_name "${package}" || return 1
     require_not_root || return 1
     require_command sudo || return 1
     require_command pacman || return 1
 
-    if is_installed "$package"; then
+    if is_installed "${package}"; then
         printf '%s Package or group %s%s%s is already installed. Skipping.\n' \
-            "$INFO" "$MAGENTA" "$package" "$RESET"
+            "${INFO}" "${MAGENTA}" "${package}" "${RESET}"
         return 0
     fi
 
-    if run_package_command "Installing package or group" "$package" \
-        sudo pacman -S --needed --noconfirm "$package"; then
+    if run_package_command "Installing package or group" "${package}" \
+        sudo pacman -S --needed --noconfirm "${package}"; then
         rc=0
     else
         rc=$?
@@ -371,17 +351,18 @@ install_package_pacman() {
 
     if (( rc != 0 )); then
         printf '%s Installation failed: %s (exit %s)\n' \
-            "$ERROR" "$package" "$rc" >&2
-        return "$rc"
+            "${ERROR}" "${package}" "${rc}" >&2
+        return "${rc}"
     fi
 
-    if ! is_installed "$package"; then
+    if ! is_installed "${package}"; then
         printf '%s Installation could not be verified: %s\n' \
-            "$ERROR" "$package" >&2
+            "${ERROR}" "${package}" >&2
         return 1
     fi
 
-    printf '%s Installed and verified: %s\n' "$OK" "$package"
+    printf '%s Installed and verified: %s\n' \
+        "${OK}" "${package}"
 
     return 0
 }
@@ -395,15 +376,14 @@ install_package() {
     local helper
     local rc
 
-    validate_package_name "$package" || return 1
+    validate_package_name "${package}" || return 1
     require_not_root || return 1
     require_command pacman || return 1
 
-    # AUR packages are always single packages, not repo groups,
-    # so is_package_installed is the correct check here.
-    if is_package_installed "$package"; then
+    # AUR installation is for individual packages, not groups.
+    if is_package_installed "${package}"; then
         printf '%s Package %s%s%s is already installed. Skipping.\n' \
-            "$INFO" "$MAGENTA" "$package" "$RESET"
+            "${INFO}" "${MAGENTA}" "${package}" "${RESET}"
         return 0
     fi
 
@@ -413,32 +393,30 @@ install_package() {
 
     # Never pass -Syu or request a full system upgrade.
     #
-    # Note: AUR helpers such as yay and paru resolve both AUR
-    # packages and official repository packages with -S. This
-    # function invokes the helper; it does not guarantee that
-    # the package originates from the AUR. Use
-    # install_package_pacman() when the caller knows the package
-    # must come from an official repository.
-    if run_package_command "Installing AUR package via ${helper}" "$package" \
-        "$helper" -S --needed --noconfirm "$package"; then
+    # AUR helpers can also resolve official repository packages.
+    # Use install_package_pacman when the caller requires a package
+    # specifically from the official repositories.
+    if run_package_command "Installing package via ${helper}" "${package}" \
+        "${helper}" -S --needed --noconfirm "${package}"; then
         rc=0
     else
         rc=$?
     fi
 
     if (( rc != 0 )); then
-        printf '%s AUR installation failed: %s (exit %s)\n' \
-            "$ERROR" "$package" "$rc" >&2
-        return "$rc"
+        printf '%s Package installation via %s failed: %s (exit %s)\n' \
+            "${ERROR}" "${helper}" "${package}" "${rc}" >&2
+        return "${rc}"
     fi
 
-    if ! is_package_installed "$package"; then
-        printf '%s AUR package could not be verified: %s\n' \
-            "$ERROR" "$package" >&2
+    if ! is_package_installed "${package}"; then
+        printf '%s Package could not be verified after installation: %s\n' \
+            "${ERROR}" "${package}" >&2
         return 1
     fi
 
-    printf '%s Installed and verified: %s\n' "$OK" "$package"
+    printf '%s Installed and verified: %s\n' \
+        "${OK}" "${package}"
 
     return 0
 }
@@ -452,7 +430,7 @@ install_package_force() {
     local helper
     local rc
 
-    validate_package_name "$package" || return 1
+    validate_package_name "${package}" || return 1
     require_not_root || return 1
     require_command pacman || return 1
 
@@ -462,13 +440,11 @@ install_package_force() {
 
     # --needed is deliberately omitted to request reinstallation.
     #
-    # Note: AUR helpers may still skip a rebuild when the local
-    # version matches the AUR version. If a forced rebuild is
-    # required (e.g., after a build-flag change), pass the
-    # helper-specific force/rebuild flag (paru --rebuild, yay
-    # --rebuild, etc.) instead of relying on this function.
-    if run_package_command "Reinstalling AUR package via ${helper}" "$package" \
-        "$helper" -S --noconfirm "$package"; then
+    # This does not guarantee a rebuild from AUR source when the
+    # installed and repository versions match. Use the appropriate
+    # helper-specific rebuild option when a source rebuild is needed.
+    if run_package_command "Reinstalling package via ${helper}" "${package}" \
+        "${helper}" -S --noconfirm "${package}"; then
         rc=0
     else
         rc=$?
@@ -476,17 +452,18 @@ install_package_force() {
 
     if (( rc != 0 )); then
         printf '%s Reinstallation failed: %s (exit %s)\n' \
-            "$ERROR" "$package" "$rc" >&2
-        return "$rc"
+            "${ERROR}" "${package}" "${rc}" >&2
+        return "${rc}"
     fi
 
-    if ! is_package_installed "$package"; then
+    if ! is_package_installed "${package}"; then
         printf '%s Reinstallation could not be verified: %s\n' \
-            "$ERROR" "$package" >&2
+            "${ERROR}" "${package}" >&2
         return 1
     fi
 
-    printf '%s Reinstalled and verified: %s\n' "$OK" "$package"
+    printf '%s Reinstalled and verified: %s\n' \
+        "${OK}" "${package}"
 
     return 0
 }
@@ -504,20 +481,20 @@ uninstall_package() {
     local package="${1:-}"
     local rc
 
-    validate_package_name "$package" || return 1
+    validate_package_name "${package}" || return 1
     require_not_root || return 1
     require_command sudo || return 1
     require_command pacman || return 1
 
-    # Removal accepts installed packages, not package groups.
-    if ! is_package_installed "$package"; then
+    # Removal accepts individual installed packages, not groups.
+    if ! is_package_installed "${package}"; then
         printf '%s Package %s%s%s is not installed. Skipping.\n' \
-            "$INFO" "$MAGENTA" "$package" "$RESET"
+            "${INFO}" "${MAGENTA}" "${package}" "${RESET}"
         return 0
     fi
 
-    if run_package_command "Removing package" "$package" \
-        sudo pacman -R --noconfirm "$package"; then
+    if run_package_command "Removing package" "${package}" \
+        sudo pacman -R --noconfirm "${package}"; then
         rc=0
     else
         rc=$?
@@ -525,26 +502,18 @@ uninstall_package() {
 
     if (( rc != 0 )); then
         printf '%s Package removal failed: %s (exit %s)\n' \
-            "$ERROR" "$package" "$rc" >&2
-        return "$rc"
+            "${ERROR}" "${package}" "${rc}" >&2
+        return "${rc}"
     fi
 
-    # Removal verification limitation:
-    # is_package_installed() returns a simple Boolean based on
-    # pacman -Qq. A nonzero result is treated as "package is no
-    # longer installed". This cannot distinguish a genuinely
-    # absent package from an unexpected pacman query failure.
-    # For ordinary pacman -R operations that have just returned
-    # success, the assumption holds. Full query-error reporting
-    # would require a richer package-query abstraction, which is
-    # deliberately out of scope for this library.
-    if is_package_installed "$package"; then
+    if is_package_installed "${package}"; then
         printf '%s Package removal could not be verified: %s\n' \
-            "$ERROR" "$package" >&2
+            "${ERROR}" "${package}" >&2
         return 1
     fi
 
-    printf '%s Removed and verified: %s\n' "$OK" "$package"
+    printf '%s Removed and verified: %s\n' \
+        "${OK}" "${package}"
 
     return 0
 }
