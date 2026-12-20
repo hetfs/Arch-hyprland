@@ -68,7 +68,7 @@ readonly REPOSITORY_DIR="$(
 
 readonly ASSETS_DIR="${REPOSITORY_DIR}/assets"
 
-readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/00-functions.sh"
+readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
 
 readonly OMZ_DIRECTORY="${HOME:-}/.oh-my-zsh"
 
@@ -125,7 +125,7 @@ load_shared_library() {
         return 1
     fi
 
-    # shellcheck source=install-scripts/00-functions.sh
+    # shellcheck source=install-scripts/Global_functions.sh
     source "${SHARED_FUNCTIONS}" || {
         printf '[ERROR] Failed to load shared functions.\n' >&2
         return 1
