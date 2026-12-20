@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 #
 # HETFS Arch-Hyprland Installer
@@ -9,137 +10,65 @@
 # Upstream:
 #   https://github.com/catppuccin/sddm
 #
-# Requirements:
-#   - Bash 4.4+
-#   - Arch Linux
-#   - Non-root execution
-#   - sudo
-#   - pacman
-#   - curl
-#   - jq
-#   - unzip
-#   - zipinfo
-#   - zipinfo-compatible Info-ZIP utilities
-#   - flock
-#   - sha256sum
-#   - systemd
+# Release:
+#   v1.1.2
+#
+# Minimum Bash: 4.4
 #
 # Responsibilities:
-#   - Validate the installation environment.
-#   - Download the pinned Catppuccin SDDM release.
-#   - Validate the release metadata and archive.
-#   - Install the selected Catppuccin theme.
-#   - Configure SDDM to use the selected theme.
-#   - Verify the installation.
+#   - Download the pinned Catppuccin SDDM release asset.
+#   - Verify the release metadata, archive size, and SHA-256 digest.
+#   - Validate archive paths, entry types, and extraction limits.
+#   - Install the theme without overwriting an unverified installation.
+#   - Configure the SDDM theme in /etc/sddm.conf.
+#   - Preserve and restore the previous SDDM configuration on failure.
+#   - Verify the installed theme and resulting SDDM configuration.
 #
-# The parent installer owns:
-#   - Logging and log-file management.
-#   - Installation orchestration.
-#   - Error reporting and execution sequencing.
-#
-# Safety:
-#   - Does not run as root.
-#   - Does not install packages.
-#   - Does not silently overwrite existing themes.
-#   - Does not automatically upgrade themes.
-#   - Does not replace unrelated SDDM settings.
-#   - Does not enable, start, stop, or restart SDDM.
-#   - Uses temporary download and extraction directories.
-#   - Uses an installation lock.
-#   - Preserves recoverability of SDDM configuration.
+# Does not:
+#   - Install SDDM or its runtime dependencies.
+#   - Enable, start, stop, or restart SDDM.
+#   - Change the caller's working directory or umask.
+#   - Create or manage installer logs.
+#   - Perform a system upgrade.
 #
 # Usage:
 #   bash install-scripts/sddm_theme.sh
-#
+#   bash install-scripts/sddm_theme.sh --help
 
-set -Eeuo pipefail
-IFS=$'\n\t'
+# This script is safe to source: initialization and execution happen only
+# when the file is executed directly.
 
-# ============================================================
-# Constants
-# ============================================================
+print_usage() {
+    cat <<'EOF'
+Usage:
+  sddm_theme.sh [--help]
 
-readonly SCRIPT_NAME="sddm_theme.sh"
+Install the pinned Catppuccin Mocha Mauve SDDM theme and configure
+/etc/sddm.conf.
 
-readonly UPSTREAM_REPOSITORY="catppuccin/sddm"
-readonly UPSTREAM_RELEASE="v1.1.2"
+Options:
+  -h, --help    Display this help message.
 
-readonly THEME_FLAVOUR="mocha"
-readonly THEME_ACCENT="mauve"
-
-readonly THEME_NAME="catppuccin-${THEME_FLAVOUR}-${THEME_ACCENT}"
-
-readonly RELEASE_API_URL="https://api.github.com/repos/${UPSTREAM_REPOSITORY}/releases/tags/${UPSTREAM_RELEASE}"
-
-readonly THEME_PARENT="/usr/share/sddm/themes"
-readonly THEME_DIRECTORY="${THEME_PARENT}/${THEME_NAME}"
-
-readonly SDDM_CONFIG="/etc/sddm.conf"
-
-readonly THEME_MANIFEST=".hetfs-install-manifest"
-
-readonly MAX_ARCHIVE_SIZE=$((50 * 1024 * 1024))
-readonly MAX_EXTRACTED_SIZE=$((200 * 1024 * 1024))
-readonly MAX_ARCHIVE_ENTRIES=10000
-
-readonly REQUIRED_PACKAGES=(
-    qt6-svg
-    qt6-declarative
-    qt5-quickcontrols2
-)
-
-readonly REQUIRED_COMMANDS=(
-    sudo
-    pacman
-    systemctl
-    curl
-    jq
-    unzip
-    zipinfo
-    awk
-    grep
-    stat
-    mktemp
-    install
-    readlink
-    sha256sum
-    flock
-    find
-    du
-    cp
-    mv
-    rm
-    mkdir
-    chmod
-    chown
-    id
-)
-
-TEMP_DIR=""
-STAGING_DIRECTORY=""
-CONFIG_BACKUP=""
-CONFIG_TEMP=""
-LOCK_FILE=""
-LOCK_FD=""
-
-ARCHIVE_SHA256=""
-CONFIG_CHANGED=0
-CONFIG_CREATED=0
-
-# ============================================================
-# Logging
-# ============================================================
+Requirements:
+  - Arch Linux
+  - Bash 4.4+
+  - Non-root user with sudo access
+  - SDDM installed
+  - Required Qt runtime packages installed
+  - Internet access to GitHub
+EOF
+}
 
 log_info() {
     printf '[INFO] %s\n' "$*" >&2
 }
 
 log_success() {
-    printf '[SUCCESS] %s\n' "$*" >&2
+    printf '[OK] %s\n' "$*" >&2
 }
 
 log_warning() {
-    printf '[WARNING] %s\n' "$*" >&2
+    printf '[WARN] %s\n' "$*" >&2
 }
 
 log_error() {
@@ -148,810 +77,850 @@ log_error() {
 
 die() {
     log_error "$*"
-    exit 1
+    return 1
 }
 
-# ============================================================
-# Error Handling
-# ============================================================
+parse_arguments() {
+    local argument
 
-cleanup_privileged_files() {
-    local cleanup_failed=0
-
-    if [[ -n "${CONFIG_TEMP}" ]]; then
-        if sudo test -e "${CONFIG_TEMP}"; then
-            sudo rm -f -- "${CONFIG_TEMP}" || cleanup_failed=1
-        fi
-    fi
-
-    if [[ -n "${STAGING_DIRECTORY}" ]]; then
-        if sudo test -e "${STAGING_DIRECTORY}" ||
-           sudo test -L "${STAGING_DIRECTORY}"; then
-
-            sudo rm -rf -- "${STAGING_DIRECTORY}" ||
-                cleanup_failed=1
-        fi
-    fi
-
-    if (( cleanup_failed != 0 )); then
-        log_error "Unable to clean up all privileged temporary files."
-        return 1
-    fi
+    for argument in "$@"; do
+        case "$argument" in
+            -h|--help)
+                return 10
+                ;;
+            *)
+                log_error "Unknown argument: ${argument}"
+                return 2
+                ;;
+        esac
+    done
 
     return 0
 }
 
-cleanup() {
-    local exit_code=$?
+require_command() {
+    local command_name
 
-    cleanup_privileged_files || exit_code=1
+    for command_name in "$@"; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            die "Required command not found: ${command_name}" || return 1
+        fi
+    done
+}
 
-    if [[ -n "${TEMP_DIR}" && -d "${TEMP_DIR}" ]]; then
-        rm -rf -- "${TEMP_DIR}" || {
-            log_error "Unable to remove temporary workspace."
-            exit_code=1
-        }
+file_sha256() {
+    local file_path="$1"
+    local output
+
+    if ! output="$(sha256sum -- "$file_path")"; then
+        die "Unable to calculate SHA-256: ${file_path}" || return 1
     fi
 
-    return "${exit_code}"
+    printf '%s\n' "${output%% *}"
 }
 
-on_error() {
-    local exit_code=$?
-    local line_number="${1:-unknown}"
+initialize_constants() {
+    readonly UPSTREAM_REPOSITORY="catppuccin/sddm"
+    readonly UPSTREAM_RELEASE="v1.1.2"
 
-    log_error \
-        "${SCRIPT_NAME} failed at line ${line_number} (exit code: ${exit_code})."
+    readonly THEME_FLAVOUR="mocha"
+    readonly THEME_ACCENT="mauve"
+    readonly THEME_NAME="catppuccin-mocha-mauve"
 
-    return "${exit_code}"
+    readonly ASSET_NAME="${THEME_NAME}.zip"
+
+    readonly RELEASE_API_URL="https://api.github.com/repos/${UPSTREAM_REPOSITORY}/releases/tags/${UPSTREAM_RELEASE}"
+
+    readonly THEME_PARENT="/usr/share/sddm/themes"
+    readonly THEME_DIRECTORY="${THEME_PARENT}/${THEME_NAME}"
+    readonly THEME_MANIFEST=".hetfs-install-manifest"
+
+    readonly SDDM_CONFIG="/etc/sddm.conf"
+
+    readonly MAX_ARCHIVE_SIZE=$((50 * 1024 * 1024))
+    readonly MAX_EXTRACTED_SIZE=$((200 * 1024 * 1024))
+    readonly MAX_ARCHIVE_ENTRIES=10000
+
+    readonly REQUIRED_RUNTIME_PACKAGES=(
+        qt6-svg
+        qt6-declarative
+        qt5-quickcontrols2
+    )
+
+    readonly REQUIRED_COMMANDS=(
+        sudo
+        pacman
+        systemctl
+        curl
+        jq
+        unzip
+        zipinfo
+        awk
+        grep
+        stat
+        mktemp
+        install
+        sha256sum
+        flock
+        find
+        du
+        cp
+        mv
+        rm
+        mkdir
+        chmod
+        chown
+        cat
+        cmp
+        wc
+        tee
+        env
+        id
+    )
 }
 
-trap cleanup EXIT
-trap 'on_error "${LINENO}"' ERR
+initialize_runtime_state() {
+    TEMP_DIR=""
+    ARCHIVE_FILE=""
+    API_METADATA_FILE=""
+    ARCHIVE_ENTRIES_FILE=""
+    ARCHIVE_LISTING_FILE=""
+    EXTRACT_ROOT=""
+    EXTRACTED_THEME_DIRECTORY=""
 
-# ============================================================
-# Environment Validation
-# ============================================================
+    STAGING_DIRECTORY=""
+    CONFIG_TEMP=""
+    CONFIG_BACKUP=""
 
-validate_environment() {
-    log_info "Validating installation environment..."
+    LOCK_FILE=""
+    LOCK_FD=""
+
+    ASSET_URL=""
+    EXPECTED_ARCHIVE_SHA256=""
+    ARCHIVE_SHA256=""
+
+    CONFIG_ORIGINAL_EXISTS=0
+    CONFIG_CHANGED=0
+    CONFIG_APPLIED_HASH=""
+    CONFIG_ORIGINAL_HASH=""
+
+    RUNTIME_UID="${EUID}"
+}
+
+cleanup_privileged_files() {
+    local cleanup_failed=0
+
+    if [[ -n "${CONFIG_TEMP:-}" ]]; then
+        if ! sudo -n rm -f -- "$CONFIG_TEMP"; then
+            log_warning "Could not remove temporary SDDM configuration: ${CONFIG_TEMP}"
+            cleanup_failed=1
+        else
+            CONFIG_TEMP=""
+        fi
+    fi
+
+    if [[ -n "${STAGING_DIRECTORY:-}" ]]; then
+        if ! sudo -n rm -rf -- "$STAGING_DIRECTORY"; then
+            log_warning "Could not remove theme staging directory: ${STAGING_DIRECTORY}"
+            cleanup_failed=1
+        else
+            STAGING_DIRECTORY=""
+        fi
+    fi
+
+    if (( CONFIG_CHANGED == 0 )) && [[ -n "${CONFIG_BACKUP:-}" ]]; then
+        if ! sudo -n rm -f -- "$CONFIG_BACKUP"; then
+            log_warning "Could not remove SDDM configuration backup: ${CONFIG_BACKUP}"
+            cleanup_failed=1
+        else
+            CONFIG_BACKUP=""
+        fi
+    fi
+
+    return "$cleanup_failed"
+}
+
+rollback_sddm_configuration() {
+    local current_hash
+    local restore_temp=""
+
+    (( CONFIG_CHANGED == 1 )) || return 0
+
+    log_warning "Attempting to restore the previous SDDM configuration."
+
+    if [[ ! -f "$SDDM_CONFIG" || -L "$SDDM_CONFIG" ]]; then
+        log_error "The active SDDM configuration is no longer a regular file."
+        log_error "Preserving recovery information: ${CONFIG_BACKUP:-not available}"
+        return 1
+    fi
+
+    if ! current_hash="$(sudo -n sha256sum -- "$SDDM_CONFIG")"; then
+        log_error "Unable to inspect the current SDDM configuration."
+        return 1
+    fi
+
+    current_hash="${current_hash%% *}"
+
+    if [[ "$current_hash" != "$CONFIG_APPLIED_HASH" ]]; then
+        log_warning "SDDM configuration changed after installation."
+        log_warning "Refusing to overwrite the newer configuration."
+        log_warning "Recovery information: ${CONFIG_BACKUP:-not available}"
+        CONFIG_CHANGED=0
+        return 1
+    fi
+
+    if (( CONFIG_ORIGINAL_EXISTS == 1 )); then
+        if [[ -z "$CONFIG_BACKUP" || ! -f "$CONFIG_BACKUP" ]]; then
+            die "The original SDDM configuration backup is unavailable." || return 1
+        fi
+
+        if ! restore_temp="$(sudo -n mktemp /etc/.sddm.conf.restore.XXXXXX)"; then
+            die "Unable to create a rollback file." || return 1
+        fi
+
+        if ! sudo -n cp -a -- "$CONFIG_BACKUP" "$restore_temp"; then
+            sudo -n rm -f -- "$restore_temp" || true
+            die "Unable to prepare the original SDDM configuration." || return 1
+        fi
+
+        if ! sudo -n mv -fT -- "$restore_temp" "$SDDM_CONFIG"; then
+            sudo -n rm -f -- "$restore_temp" || true
+            die "Unable to restore the original SDDM configuration." || return 1
+        fi
+
+        restore_temp=""
+
+        if ! current_hash="$(sudo -n sha256sum -- "$SDDM_CONFIG")"; then
+            die "Unable to verify the restored SDDM configuration." || return 1
+        fi
+
+        current_hash="${current_hash%% *}"
+
+        if [[ "$current_hash" != "$CONFIG_ORIGINAL_HASH" ]]; then
+            die "The restored SDDM configuration failed verification." || return 1
+        fi
+    else
+        if ! sudo -n rm -f -- "$SDDM_CONFIG"; then
+            die "Unable to remove the SDDM configuration created by this installer." || return 1
+        fi
+    fi
+
+    CONFIG_CHANGED=0
+
+    if [[ -n "$CONFIG_BACKUP" ]]; then
+        sudo -n rm -f -- "$CONFIG_BACKUP" || \
+            log_warning "Could not remove recovery backup: ${CONFIG_BACKUP}"
+
+        CONFIG_BACKUP=""
+    fi
+
+    log_success "Previous SDDM configuration restored."
+}
+
+cleanup() {
+    local original_status=$?
+
+    trap - EXIT
+
+    if (( CONFIG_CHANGED == 1 )); then
+        if ! rollback_sddm_configuration; then
+            log_error "Automatic configuration rollback was unsuccessful."
+        fi
+    fi
+
+    cleanup_privileged_files || true
+
+    if [[ -n "${TEMP_DIR:-}" && -d "$TEMP_DIR" ]]; then
+        if ! rm -rf -- "$TEMP_DIR"; then
+            log_warning "Could not remove temporary workspace: ${TEMP_DIR}"
+        fi
+    fi
+
+    exit "$original_status"
+}
+
+check_environment() {
+    local runtime_directory
+    local runtime_owner
+    local runtime_mode
+    local package_name
+    local mode_value
 
     if (( BASH_VERSINFO[0] < 4 ||
           (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
-        die "Bash 4.4 or newer is required."
+        die "Bash 4.4 or newer is required." || return 1
     fi
 
     if (( EUID == 0 )); then
-        die "Do not run this script as root."
+        die "Run this installer as a regular user, not root." || return 1
     fi
 
-    if [[ ! -r /etc/os-release ]]; then
-        die "Cannot identify the operating system."
+    if [[ ! -f /etc/arch-release ]]; then
+        die "This installer supports Arch Linux only." || return 1
     fi
 
-    # shellcheck disable=SC1091
-    source /etc/os-release
+    require_command "${REQUIRED_COMMANDS[@]}" || return 1
 
-    if [[ "${ID:-}" != "arch" ]]; then
-        die "Arch Linux is required. Detected: ${ID:-unknown}."
+    if ! pacman -Qq -- sddm >/dev/null 2>&1; then
+        die "SDDM must be installed before installing its theme." || return 1
     fi
 
-    local command_name
+    if ! systemctl cat sddm.service >/dev/null 2>&1; then
+        die "The SDDM systemd service unit could not be found." || return 1
+    fi
 
-    for command_name in "${REQUIRED_COMMANDS[@]}"; do
-        if ! command -v "${command_name}" >/dev/null 2>&1; then
-            die "Required command not found: ${command_name}"
+    for package_name in "${REQUIRED_RUNTIME_PACKAGES[@]}"; do
+        if ! pacman -Qq -- "$package_name" >/dev/null 2>&1; then
+            die "Required Qt runtime package is not installed: ${package_name}" || return 1
         fi
     done
 
-    if ! systemctl cat sddm.service >/dev/null 2>&1; then
-        die "SDDM is not installed. Run sddm.sh first."
-    fi
-
-    if [[ ! -d "${THEME_PARENT}" ]]; then
-        die "SDDM theme directory does not exist: ${THEME_PARENT}"
+    if [[ ! -d "$THEME_PARENT" || -L "$THEME_PARENT" ]]; then
+        die "The SDDM theme directory is missing or unsafe: ${THEME_PARENT}" || return 1
     fi
 
     if ! sudo -v; then
-        die "Unable to authenticate through sudo."
+        die "Sudo authentication failed." || return 1
     fi
 
-    log_success "Environment validated."
-}
+    runtime_directory="${XDG_RUNTIME_DIR:-/run/user/${EUID}}"
 
-# ============================================================
-# Installation Lock
-# ============================================================
-
-acquire_installation_lock() {
-    log_info "Acquiring SDDM theme installation lock..."
-
-    local runtime_directory="${XDG_RUNTIME_DIR:-/run/user/${UID}}"
-    local runtime_owner=""
-    local runtime_mode=""
-
-    if [[ ! -d "${runtime_directory}" ||
-          -L "${runtime_directory}" ]]; then
-        die "A secure user runtime directory is required for installation locking."
+    if [[ ! -d "$runtime_directory" || -L "$runtime_directory" ]]; then
+        die "A valid user runtime directory is required: ${runtime_directory}" || return 1
     fi
 
-    runtime_owner="$(stat -c '%u' "${runtime_directory}")" ||
-        die "Unable to inspect runtime directory ownership."
-
-    runtime_mode="$(stat -c '%a' "${runtime_directory}")" ||
-        die "Unable to inspect runtime directory permissions."
-
-    if [[ "${runtime_owner}" != "${UID}" ]]; then
-        die "Runtime directory is not owned by the current user."
+    if ! runtime_owner="$(stat -c '%u' -- "$runtime_directory")"; then
+        die "Unable to inspect the user runtime directory." || return 1
     fi
 
-    if (( (8#${runtime_mode} & 0022) != 0 )); then
-        die "Runtime directory must not be group-writable or world-writable."
+    if [[ "$runtime_owner" != "$EUID" ]]; then
+        die "The user runtime directory is not owned by the current user." || return 1
     fi
+
+    if ! runtime_mode="$(stat -c '%a' -- "$runtime_directory")"; then
+        die "Unable to inspect runtime directory permissions." || return 1
+    fi
+
+    if [[ ! "$runtime_mode" =~ ^[0-7]{3,4}$ ]]; then
+        die "Unexpected runtime directory permission format." || return 1
+    fi
+
+    mode_value=$((8#${runtime_mode}))
+
+    if (( (mode_value & 0077) != 0 )); then
+        die "The runtime directory must not allow group or world access." || return 1
+    fi
+
+    if ! TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hetfs-sddm.XXXXXX")"; then
+        die "Unable to create the temporary workspace." || return 1
+    fi
+
+    if ! chmod 0700 "$TEMP_DIR"; then
+        die "Unable to secure the temporary workspace." || return 1
+    fi
+
+    ARCHIVE_FILE="${TEMP_DIR}/${ASSET_NAME}"
+    API_METADATA_FILE="${TEMP_DIR}/release.json"
+    ARCHIVE_ENTRIES_FILE="${TEMP_DIR}/archive-entries.txt"
+    ARCHIVE_LISTING_FILE="${TEMP_DIR}/archive-listing.txt"
+    EXTRACT_ROOT="${TEMP_DIR}/extracted"
 
     LOCK_FILE="${runtime_directory}/hetfs-sddm-theme.lock"
 
-    if [[ -L "${LOCK_FILE}" ]]; then
-        die "Installation lock file is a symbolic link."
+    if [[ -L "$LOCK_FILE" ]]; then
+        die "The installer lock file must not be a symbolic link." || return 1
     fi
 
-    exec {LOCK_FD}>"${LOCK_FILE}" ||
-        die "Unable to open installation lock."
-
-    if ! flock -n "${LOCK_FD}"; then
-        die "Another SDDM theme installation is already running for this user."
-    fi
-
-    log_success "Installation lock acquired."
-}
-
-# ============================================================
-# Dependency Verification
-# ============================================================
-
-verify_dependencies() {
-    log_info "Checking Catppuccin theme dependencies..."
-
-    local package
-
-    for package in "${REQUIRED_PACKAGES[@]}"; do
-        if ! pacman -Q "${package}" >/dev/null 2>&1; then
-            die "Missing dependency: ${package}. Install it before continuing."
+    if [[ -e "$LOCK_FILE" ]]; then
+        if [[ ! -f "$LOCK_FILE" ]]; then
+            die "The installer lock path is not a regular file." || return 1
         fi
-    done
 
-    log_success "All theme dependencies are installed."
+        if [[ "$(stat -c '%u' -- "$LOCK_FILE")" != "$EUID" ]]; then
+            die "The installer lock file is not owned by the current user." || return 1
+        fi
+    fi
+
+    if ! ( set -o noclobber; : > "$LOCK_FILE" ) 2>/dev/null; then
+        if [[ ! -f "$LOCK_FILE" || -L "$LOCK_FILE" ]]; then
+            die "Unable to safely open the installer lock file." || return 1
+        fi
+    fi
+
+    if ! chmod 0600 "$LOCK_FILE"; then
+        die "Unable to secure the installer lock file." || return 1
+    fi
+
+    if ! exec {LOCK_FD}>"$LOCK_FILE"; then
+        die "Unable to open the installer lock." || return 1
+    fi
+
+    if ! flock -n "$LOCK_FD"; then
+        die "Another SDDM theme installation is already running." || return 1
+    fi
+
+    log_success "Environment checks passed."
 }
 
-# ============================================================
-# Temporary Workspace
-# ============================================================
+download_release() {
+    local metadata
+    local asset_size
+    local asset_digest
+    local actual_size
+    local actual_digest
+    local digest_prefix="sha256:"
 
-create_workspace() {
-    log_info "Creating temporary workspace..."
+    log_info "Retrieving Catppuccin SDDM release metadata."
 
-    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hetfs-sddm-theme.XXXXXX")" ||
-        die "Unable to create temporary workspace."
-
-    chmod 0700 "${TEMP_DIR}" ||
-        die "Unable to secure temporary workspace."
-
-    log_success "Temporary workspace created."
-}
-
-# ============================================================
-# Release Metadata
-# ============================================================
-
-get_release_asset_url() {
-    log_info "Retrieving Catppuccin release metadata..."
-
-    local metadata_file="${TEMP_DIR}/release.json"
-    local asset_url=""
-    local actual_tag=""
-    local asset_count=""
-    local asset_name=""
-    local asset_size=""
-    local asset_digest=""
-
-    if ! curl \
+    if ! curl -q \
         --fail \
         --silent \
         --show-error \
         --location \
-        --retry 3 \
-        --retry-delay 2 \
+        --proto '=https' \
+        --tlsv1.2 \
         --connect-timeout 15 \
-        --max-time 120 \
-        --header "Accept: application/vnd.github+json" \
-        --header "X-GitHub-Api-Version: 2022-11-28" \
-        "${RELEASE_API_URL}" \
-        --output "${metadata_file}"; then
-
-        die "Unable to retrieve Catppuccin release metadata."
+        --max-time 60 \
+        --max-filesize 1048576 \
+        --output "$API_METADATA_FILE" \
+        "$RELEASE_API_URL"; then
+        die "Unable to retrieve the pinned GitHub release metadata." || return 1
     fi
 
-    jq -e '
-        (.tag_name | type == "string") and
-        (.assets | type == "array")
-    ' "${metadata_file}" >/dev/null ||
-        die "Release metadata has an invalid structure."
-
-    actual_tag="$(jq -er '.tag_name' "${metadata_file}")" ||
-        die "Release metadata does not contain a valid tag."
-
-    if [[ "${actual_tag}" != "${UPSTREAM_RELEASE}" ]]; then
-        die "Unexpected release tag: ${actual_tag}"
+    if ! jq -er \
+        --arg tag "$UPSTREAM_RELEASE" \
+        --arg name "$ASSET_NAME" '
+            if .tag_name != $tag then
+                error("Unexpected release tag")
+            else
+                [.assets[] | select(.name == $name)] as $assets
+                | if ($assets | length) != 1 then
+                    error("Expected exactly one release asset")
+                  else
+                    [
+                        $assets[0].browser_download_url,
+                        ($assets[0].size | tostring),
+                        $assets[0].digest
+                    ] | @tsv
+                  end
+            end
+        ' "$API_METADATA_FILE" > "${TEMP_DIR}/asset-metadata.txt"; then
+        die "The release metadata does not contain the expected asset." || return 1
     fi
 
-    asset_count="$(
-        jq \
-            --arg name "${THEME_NAME}.zip" \
-            '[.assets[] | select(.name == $name)] | length' \
-            "${metadata_file}"
-    )" || die "Unable to inspect release assets."
-
-    if [[ "${asset_count}" != "1" ]]; then
-        die "Expected exactly one ${THEME_NAME}.zip release asset."
+    if [[ "$(wc -l < "${TEMP_DIR}/asset-metadata.txt")" -ne 1 ]]; then
+        die "The release asset metadata is ambiguous." || return 1
     fi
 
-    asset_name="$(
-        jq -er \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | .name' \
-            "${metadata_file}"
-    )" || die "Unable to identify release asset."
-
-    asset_url="$(
-        jq -er \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | .browser_download_url' \
-            "${metadata_file}"
-    )" || die "Unable to identify release download URL."
-
-    asset_size="$(
-        jq -er \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | .size' \
-            "${metadata_file}"
-    )" || die "Unable to identify release asset size."
-
-    asset_digest="$(
-        jq -r \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | (.digest // "")' \
-            "${metadata_file}"
-    )" || die "Unable to read release asset digest."
-
-    if [[ "${asset_name}" != "${THEME_NAME}.zip" ]]; then
-        die "Unexpected release asset name."
+    if ! IFS=$'\t' read -r ASSET_URL asset_size asset_digest \
+        < "${TEMP_DIR}/asset-metadata.txt"; then
+        die "Unable to parse the release asset metadata." || return 1
     fi
 
-    if [[ ! "${asset_size}" =~ ^[0-9]+$ ]] ||
-       (( asset_size <= 0 || asset_size > MAX_ARCHIVE_SIZE )); then
-        die "Release asset size is invalid or exceeds the allowed limit."
+    if [[ "$ASSET_URL" != \
+        "https://github.com/${UPSTREAM_REPOSITORY}/releases/download/${UPSTREAM_RELEASE}/"* ]]; then
+        die "The release asset URL does not match the trusted release." || return 1
     fi
 
-    case "${asset_url}" in
-        "https://github.com/${UPSTREAM_REPOSITORY}/releases/download/"*)
-            ;;
-        *)
-            die "Unexpected release asset URL."
-            ;;
-    esac
-
-    if [[ ! "${asset_digest}" =~ ^sha256:[a-fA-F0-9]{64}$ ]]; then
-        die "The pinned release does not provide a valid SHA-256 asset digest."
+    if [[ ! "$asset_size" =~ ^[0-9]+$ ]]; then
+        die "The release asset has an invalid size." || return 1
     fi
 
-    printf '%s\n' "${asset_url}"
-}
+    if (( 10#$asset_size <= 0 || 10#$asset_size > MAX_ARCHIVE_SIZE )); then
+        die "The release asset exceeds the permitted archive size." || return 1
+    fi
 
-# ============================================================
-# Theme Download
-# ============================================================
+    if [[ "$asset_digest" != "${digest_prefix}"* ]]; then
+        die "GitHub did not provide a SHA-256 asset digest." || return 1
+    fi
 
-download_theme() {
-    log_info "Downloading ${THEME_NAME}..."
+    EXPECTED_ARCHIVE_SHA256="${asset_digest#"$digest_prefix"}"
 
-    local asset_url=""
-    local archive="${TEMP_DIR}/${THEME_NAME}.zip"
-    local expected_size=""
-    local actual_size=""
-    local expected_digest=""
-    local actual_digest=""
+    if [[ ! "$EXPECTED_ARCHIVE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+        die "The release SHA-256 digest is invalid." || return 1
+    fi
 
-    asset_url="$(get_release_asset_url)"
+    log_info "Downloading ${ASSET_NAME}."
 
-    expected_size="$(
-        jq -er \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | .size' \
-            "${TEMP_DIR}/release.json"
-    )" || die "Unable to read expected archive size."
-
-    expected_digest="$(
-        jq -er \
-            --arg name "${THEME_NAME}.zip" \
-            '.assets[] | select(.name == $name) | .digest' \
-            "${TEMP_DIR}/release.json"
-    )" || die "Unable to read expected archive digest."
-
-    if ! curl \
+    if ! curl -q \
         --fail \
         --silent \
         --show-error \
         --location \
-        --retry 3 \
-        --retry-delay 2 \
+        --proto '=https' \
+        --tlsv1.2 \
         --connect-timeout 15 \
         --max-time 180 \
-        --max-filesize "${MAX_ARCHIVE_SIZE}" \
-        "${asset_url}" \
-        --output "${archive}"; then
-
-        die "Failed to download the Catppuccin theme."
+        --max-filesize "$MAX_ARCHIVE_SIZE" \
+        --output "$ARCHIVE_FILE" \
+        "$ASSET_URL"; then
+        die "Unable to download the Catppuccin SDDM theme." || return 1
     fi
 
-    if [[ ! -s "${archive}" ]]; then
-        die "Downloaded theme archive is empty."
+    if ! actual_size="$(stat -c '%s' -- "$ARCHIVE_FILE")"; then
+        die "Unable to inspect the downloaded archive." || return 1
     fi
 
-    actual_size="$(stat -c '%s' "${archive}")" ||
-        die "Unable to inspect downloaded archive size."
-
-    if [[ "${actual_size}" != "${expected_size}" ]]; then
-        die "Downloaded archive size does not match release metadata."
+    if [[ "$actual_size" != "$asset_size" ]]; then
+        die "The downloaded archive size does not match GitHub metadata." || return 1
     fi
 
-    actual_digest="$(sha256sum "${archive}")" ||
-        die "Unable to calculate archive checksum."
-
-    actual_digest="${actual_digest%% *}"
-
-    expected_digest="${expected_digest#sha256:}"
-
-    if [[ "${actual_digest,,}" != "${expected_digest,,}" ]]; then
-        die "Downloaded archive SHA-256 verification failed."
+    if ! actual_digest="$(file_sha256 "$ARCHIVE_FILE")"; then
+        return 1
     fi
 
-    ARCHIVE_SHA256="${actual_digest}"
+    actual_digest="${actual_digest,,}"
+    EXPECTED_ARCHIVE_SHA256="${EXPECTED_ARCHIVE_SHA256,,}"
 
-    if ! unzip -tq "${archive}" >/dev/null 2>&1; then
-        die "Downloaded theme archive is invalid or corrupted."
+    if [[ "$actual_digest" != "$EXPECTED_ARCHIVE_SHA256" ]]; then
+        die "The downloaded archive SHA-256 digest does not match." || return 1
     fi
 
-    log_success "Theme archive downloaded and checksum verified."
+    ARCHIVE_SHA256="$actual_digest"
+
+    log_success "Release archive downloaded and verified."
 }
 
-# ============================================================
-# Archive Validation
-# ============================================================
-
 validate_archive() {
-    log_info "Validating theme archive contents..."
+    local entry_count
+    local listing_count
 
-    local archive="${TEMP_DIR}/${THEME_NAME}.zip"
-    local entries="${TEMP_DIR}/archive-entries.txt"
-    local permissions="${TEMP_DIR}/archive-permissions.txt"
+    log_info "Validating archive structure."
 
-    if ! unzip -Z1 "${archive}" > "${entries}"; then
-        die "Unable to inspect archive entries."
+    if ! env -u UNZIP -u UNZIPOPT \
+        unzip -Z1 "$ARCHIVE_FILE" > "$ARCHIVE_ENTRIES_FILE"; then
+        die "Unable to read the archive entry list." || return 1
     fi
 
-    if [[ ! -s "${entries}" ]]; then
-        die "Theme archive contains no entries."
+    if ! entry_count="$(awk 'END { print NR }' "$ARCHIVE_ENTRIES_FILE")"; then
+        die "Unable to count archive entries." || return 1
     fi
 
-    # Validate paths, duplicate entries and entry count.
-    if ! awk \
-        -v theme="${THEME_NAME}" \
-        -v max_entries="${MAX_ARCHIVE_ENTRIES}" \
-        '
+    if (( entry_count == 0 || entry_count > MAX_ARCHIVE_ENTRIES )); then
+        die "The archive contains an invalid number of entries." || return 1
+    fi
+
+    if ! awk -v theme="$THEME_NAME" '
         BEGIN {
+            prefix = theme "/"
             valid = 1
-            count = 0
         }
 
         {
-            path = $0
-            count++
+            name = $0
 
-            if (count > max_entries) {
+            if (name == "" || name ~ /[^A-Za-z0-9._\/-]/) {
                 valid = 0
+                exit
+            }
+
+            if (name !~ ("^" prefix)) {
+                valid = 0
+                exit
+            }
+
+            if (name ~ /^\// || name ~ /\/\// || name ~ /\\/) {
+                valid = 0
+                exit
+            }
+
+            path = name
+            sub(/\/$/, "", path)
+
+            count = split(path, components, "/")
+
+            for (i = 1; i <= count; i++) {
+                if (components[i] == "" ||
+                    components[i] == "." ||
+                    components[i] == "..") {
+                    valid = 0
+                    exit
+                }
+            }
+
+            if (path == theme) {
                 next
             }
 
-            if (
-                path == "" ||
-                path ~ /^\// ||
-                path ~ /\\/ ||
-                path ~ /[^A-Za-z0-9._\/-]/
-            ) {
+            if (seen[name]++) {
                 valid = 0
-                next
-            }
-
-            if (
-                path ~ /(^|\/)\.\.($|\/)/ ||
-                path ~ /(^|\/)\.($|\/)/
-            ) {
-                valid = 0
-                next
-            }
-
-            if (
-                path != theme "/" &&
-                index(path, theme "/") != 1
-            ) {
-                valid = 0
-                next
-            }
-
-            if (seen[path]++) {
-                valid = 0
+                exit
             }
         }
 
         END {
-            exit !valid
+            if (!valid || NR == 0) {
+                exit 1
+            }
         }
-        ' "${entries}"; then
-
-        die "Theme archive contains duplicate, unexpected or unsafe paths."
+    ' "$ARCHIVE_ENTRIES_FILE"; then
+        die "The archive contains unsafe or unexpected paths." || return 1
     fi
 
-    if ! zipinfo -l "${archive}" > "${permissions}"; then
-        die "Unable to inspect archive entry types."
+    if ! env -u ZIPINFO -u ZIPINFOOPT \
+        zipinfo -l "$ARCHIVE_FILE" > "$ARCHIVE_LISTING_FILE"; then
+        die "Unable to inspect archive entry types and sizes." || return 1
     fi
 
-    # Only regular files and directories are allowed.
-    # The fourth field in Info-ZIP long listings is uncompressed size.
-    if ! awk \
-        -v max_size="${MAX_EXTRACTED_SIZE}" \
-        '
+    if ! awk -v maximum="$MAX_EXTRACTED_SIZE" '
         BEGIN {
-            total_size = 0
-            entry_count = 0
+            count = 0
+            total = 0
             valid = 1
         }
 
-        $1 ~ /^[dlcbps-]/ {
-            entry_count++
+        length($1) == 10 && $1 ~ /^[bcdlps-]/ {
+            type = substr($1, 1, 1)
 
-            if ($1 !~ /^[-d]/) {
+            if (type != "d" && type != "-") {
                 valid = 0
+                exit
             }
 
             if ($4 !~ /^[0-9]+$/) {
                 valid = 0
-            } else {
-                total_size += $4
+                exit
             }
 
-            if (total_size > max_size) {
+            total += $4
+            count++
+
+            if (total > maximum) {
                 valid = 0
+                exit
             }
         }
 
         END {
-            if (entry_count == 0) {
-                valid = 0
+            if (!valid || count == 0) {
+                exit 1
             }
 
-            exit !valid
+            print count
         }
-        ' "${permissions}"; then
-
-        die "Archive contains unsupported file types or exceeds extraction limits."
+    ' "$ARCHIVE_LISTING_FILE" > "${TEMP_DIR}/archive-count.txt"; then
+        die "The archive contains unsupported file types or exceeds the extraction limit." || return 1
     fi
 
-    if ! grep -Fxq "${THEME_NAME}/Main.qml" "${entries}"; then
-        die "Theme archive does not contain Main.qml."
+    if ! listing_count="$(cat "${TEMP_DIR}/archive-count.txt")"; then
+        die "Unable to read the validated archive entry count." || return 1
     fi
 
-    if ! grep -Fxq "${THEME_NAME}/metadata.desktop" "${entries}"; then
-        die "Theme archive does not contain metadata.desktop."
+    if [[ "$listing_count" != "$entry_count" ]]; then
+        die "Archive entry listings are inconsistent." || return 1
     fi
 
-    log_success "Theme archive structure validated."
+    if ! grep -Fxq "${THEME_NAME}/metadata.desktop" "$ARCHIVE_ENTRIES_FILE"; then
+        die "The archive does not contain metadata.desktop." || return 1
+    fi
+
+    if ! grep -Fxq "${THEME_NAME}/Main.qml" "$ARCHIVE_ENTRIES_FILE"; then
+        die "The archive does not contain Main.qml." || return 1
+    fi
+
+    log_success "Archive paths, file types, and size limits validated."
 }
-
-# ============================================================
-# Theme Extraction
-# ============================================================
 
 extract_theme() {
-    log_info "Extracting Catppuccin theme..."
+    local extracted_size
+    local unsafe_entry
 
-    local archive="${TEMP_DIR}/${THEME_NAME}.zip"
-    local extraction_dir="${TEMP_DIR}/extracted"
-    local extracted_theme="${extraction_dir}/${THEME_NAME}"
-    local extracted_size=""
+    log_info "Extracting the validated theme archive."
 
-    mkdir -m 0700 -- "${extraction_dir}" ||
-        die "Unable to create extraction directory."
-
-    if ! unzip -q "${archive}" -d "${extraction_dir}"; then
-        die "Failed to extract the theme archive."
+    if ! mkdir -m 0700 -- "$EXTRACT_ROOT"; then
+        die "Unable to create the extraction directory." || return 1
     fi
 
-    if [[ ! -d "${extracted_theme}" ||
-          -L "${extracted_theme}" ]]; then
-        die "Expected theme directory was not extracted safely."
+    if ! env -u UNZIP -u UNZIPOPT \
+        unzip -qq "$ARCHIVE_FILE" -d "$EXTRACT_ROOT"; then
+        die "Theme archive extraction failed." || return 1
     fi
 
-    if [[ ! -f "${extracted_theme}/Main.qml" ||
-          -L "${extracted_theme}/Main.qml" ||
-          ! -f "${extracted_theme}/metadata.desktop" ||
-          -L "${extracted_theme}/metadata.desktop" ]]; then
+    EXTRACTED_THEME_DIRECTORY="${EXTRACT_ROOT}/${THEME_NAME}"
 
-        die "Extracted theme is incomplete or contains unsafe files."
+    if [[ ! -d "$EXTRACTED_THEME_DIRECTORY" ||
+          -L "$EXTRACTED_THEME_DIRECTORY" ]]; then
+        die "The extracted theme directory is missing or unsafe." || return 1
     fi
 
-    # Reject unexpected extracted file types.
-    if find "${extracted_theme}" ! -type d ! -type f -print -quit |
-        grep -q .; then
-
-        die "Extracted theme contains unsupported file types."
+    if [[ ! -f "${EXTRACTED_THEME_DIRECTORY}/Main.qml" ||
+          -L "${EXTRACTED_THEME_DIRECTORY}/Main.qml" ]]; then
+        die "The extracted Main.qml file is missing or unsafe." || return 1
     fi
 
-    extracted_size="$(du -sb "${extracted_theme}" | awk '{print $1}')" ||
-        die "Unable to inspect extracted theme size."
+    if [[ ! -f "${EXTRACTED_THEME_DIRECTORY}/metadata.desktop" ||
+          -L "${EXTRACTED_THEME_DIRECTORY}/metadata.desktop" ]]; then
+        die "The extracted metadata.desktop file is missing or unsafe." || return 1
+    fi
 
-    if [[ ! "${extracted_size}" =~ ^[0-9]+$ ]] ||
+    if ! unsafe_entry="$(find -P "$EXTRACTED_THEME_DIRECTORY" \
+        -mindepth 1 ! -type d ! -type f -print -quit)"; then
+        die "Unable to inspect extracted file types." || return 1
+    fi
+
+    if [[ -n "$unsafe_entry" ]]; then
+        die "The extracted theme contains an unsupported filesystem entry." || return 1
+    fi
+
+    if ! extracted_size="$(du -sb -- "$EXTRACTED_THEME_DIRECTORY" | awk '{print $1}')"; then
+        die "Unable to calculate the extracted theme size." || return 1
+    fi
+
+    if [[ ! "$extracted_size" =~ ^[0-9]+$ ]] ||
        (( extracted_size > MAX_EXTRACTED_SIZE )); then
-
-        die "Extracted theme exceeds the allowed size."
+        die "The extracted theme exceeds the permitted size." || return 1
     fi
 
-    printf '%s\n' "${extracted_theme}"
+    log_success "Theme archive extracted and verified."
 }
 
-# ============================================================
-# Installation State
-# ============================================================
-
 get_installation_state() {
-    local manifest="${THEME_DIRECTORY}/${THEME_MANIFEST}"
+    local manifest_path="${THEME_DIRECTORY}/${THEME_MANIFEST}"
 
-    if sudo test -L "${THEME_DIRECTORY}"; then
+    if sudo -n test -L "$THEME_DIRECTORY"; then
         printf '%s\n' "UNSAFE"
         return 0
     fi
 
-    if ! sudo test -e "${THEME_DIRECTORY}"; then
+    if ! sudo -n test -e "$THEME_DIRECTORY"; then
         printf '%s\n' "NOT_INSTALLED"
         return 0
     fi
 
-    if ! sudo test -d "${THEME_DIRECTORY}" ||
-       ! sudo test -f "${THEME_DIRECTORY}/Main.qml" ||
-       ! sudo test -f "${THEME_DIRECTORY}/metadata.desktop"; then
+    if ! sudo -n test -d "$THEME_DIRECTORY"; then
+        printf '%s\n' "UNSAFE"
+        return 0
+    fi
 
+    if sudo -n test -L "$manifest_path" ||
+       ! sudo -n test -f "$manifest_path"; then
         printf '%s\n' "EXISTING_UNVERIFIED"
         return 0
     fi
 
-    if ! sudo test -f "${manifest}" ||
-       sudo test -L "${manifest}"; then
-
+    if ! sudo -n awk 'END { exit (NR == 2 ? 0 : 1) }' "$manifest_path"; then
         printf '%s\n' "EXISTING_UNVERIFIED"
         return 0
     fi
 
-    local recorded_release=""
-    local recorded_digest=""
-
-    recorded_release="$(
-        sudo awk -F= '$1 == "release" {print $2}' "${manifest}"
-    )" || die "Unable to read installed theme manifest."
-
-    recorded_digest="$(
-        sudo awk -F= '$1 == "sha256" {print $2}' "${manifest}"
-    )" || die "Unable to read installed theme checksum."
-
-    if [[ "${recorded_release}" == "${UPSTREAM_RELEASE}" &&
-          "${recorded_digest}" == "${ARCHIVE_SHA256}" ]]; then
-
-        printf '%s\n' "INSTALLED_AND_VERIFIED"
+    if ! sudo -n grep -Fxq "release=${UPSTREAM_RELEASE}" "$manifest_path"; then
+        printf '%s\n' "UPGRADE_REQUIRED"
         return 0
     fi
 
-    printf '%s\n' "UPGRADE_REQUIRED"
+    if ! sudo -n grep -Fxq "sha256=${ARCHIVE_SHA256}" "$manifest_path"; then
+        printf '%s\n' "UPGRADE_REQUIRED"
+        return 0
+    fi
+
+    if sudo -n test -L "${THEME_DIRECTORY}/Main.qml" ||
+       ! sudo -n test -f "${THEME_DIRECTORY}/Main.qml"; then
+        printf '%s\n' "EXISTING_UNVERIFIED"
+        return 0
+    fi
+
+    if sudo -n test -L "${THEME_DIRECTORY}/metadata.desktop" ||
+       ! sudo -n test -f "${THEME_DIRECTORY}/metadata.desktop"; then
+        printf '%s\n' "EXISTING_UNVERIFIED"
+        return 0
+    fi
+
+    printf '%s\n' "INSTALLED_MATCHING"
 }
 
-# ============================================================
-# Theme Installation
-# ============================================================
-
 install_theme() {
-    log_info "Checking existing ${THEME_NAME} installation..."
+    local manifest_path
 
-    local installation_state=""
+    manifest_path="${THEME_NAME}/${THEME_MANIFEST}"
 
-    installation_state="$(get_installation_state)"
+    log_info "Preparing the SDDM theme installation."
 
-    case "${installation_state}" in
-        INSTALLED_AND_VERIFIED)
-            log_success "The requested Catppuccin theme is already installed and verified."
-            return 0
-            ;;
-
-        NOT_INSTALLED)
-            ;;
-
-        EXISTING_UNVERIFIED)
-            die "An existing unverified theme directory was found. Manual inspection is required."
-            ;;
-
-        UPGRADE_REQUIRED)
-            die "A different HETFS-managed theme release is installed. Automatic upgrades are not supported."
-            ;;
-
-        UNSAFE)
-            die "Theme destination is a symbolic link."
-            ;;
-
-        *)
-            die "Unknown theme installation state: ${installation_state}"
-            ;;
-    esac
-
-    log_info "Preparing atomic theme installation..."
-
-    local extracted_theme=""
-    local manifest_source="${TEMP_DIR}/${THEME_MANIFEST}"
-
-    extracted_theme="$(extract_theme)"
-
-    if sudo test -e "${THEME_DIRECTORY}" ||
-       sudo test -L "${THEME_DIRECTORY}"; then
-        die "Theme destination changed during installation. Refusing to continue."
+    if ! STAGING_DIRECTORY="$(sudo -n mktemp -d \
+        "${THEME_PARENT}/.hetfs-sddm-theme.XXXXXX")"; then
+        die "Unable to create the privileged theme staging directory." || return 1
     fi
 
-    # The staging directory is created on the destination filesystem.
-    STAGING_DIRECTORY="$(
-        sudo mktemp -d \
-            "${THEME_PARENT}/.${THEME_NAME}.hetfs.XXXXXX"
-    )" || die "Unable to create privileged staging directory."
-
-    if ! sudo cp -R \
-        --no-preserve=ownership,mode \
-        "${extracted_theme}/." \
-        "${STAGING_DIRECTORY}/"; then
-
-        die "Failed to copy theme files."
+    if ! sudo -n cp -a -- "${EXTRACTED_THEME_DIRECTORY}/." "$STAGING_DIRECTORY/"; then
+        die "Unable to copy the theme into its staging directory." || return 1
     fi
 
-    # Normalize ownership and permissions.
-    if ! sudo chown -R root:root "${STAGING_DIRECTORY}"; then
-        die "Unable to normalize theme ownership."
+    if ! printf 'release=%s\nsha256=%s\n' \
+        "$UPSTREAM_RELEASE" "$ARCHIVE_SHA256" |
+        sudo -n tee "${STAGING_DIRECTORY}/${THEME_MANIFEST}" >/dev/null; then
+        die "Unable to write the theme installation manifest." || return 1
     fi
 
-    if ! sudo find "${STAGING_DIRECTORY}" \
-        -type d \
-        -exec chmod 0755 {} +; then
-
-        die "Unable to normalize theme directory permissions."
+    if ! sudo -n chown -R root:root -- "$STAGING_DIRECTORY"; then
+        die "Unable to set theme ownership." || return 1
     fi
 
-    if ! sudo find "${STAGING_DIRECTORY}" \
-        -type f \
-        -exec chmod 0644 {} +; then
-
-        die "Unable to normalize theme file permissions."
+    if ! sudo -n chmod -R u=rwX,go=rX -- "$STAGING_DIRECTORY"; then
+        die "Unable to set theme permissions." || return 1
     fi
 
-    if ! sudo test -f "${STAGING_DIRECTORY}/Main.qml" ||
-       ! sudo test -f "${STAGING_DIRECTORY}/metadata.desktop"; then
-
-        die "Staged theme failed verification."
+    if ! sudo -n test -f "${STAGING_DIRECTORY}/Main.qml" ||
+       ! sudo -n test -f "${STAGING_DIRECTORY}/metadata.desktop" ||
+       ! sudo -n test -f "${STAGING_DIRECTORY}/${THEME_MANIFEST}"; then
+        die "The staged theme failed structural verification." || return 1
     fi
 
-    # Record HETFS ownership and the exact upstream release.
-    {
-        printf 'managed_by=hetfs\n'
-        printf 'repository=%s\n' "${UPSTREAM_REPOSITORY}"
-        printf 'release=%s\n' "${UPSTREAM_RELEASE}"
-        printf 'flavour=%s\n' "${THEME_FLAVOUR}"
-        printf 'accent=%s\n' "${THEME_ACCENT}"
-        printf 'sha256=%s\n' "${ARCHIVE_SHA256}"
-    } > "${manifest_source}" ||
-        die "Unable to create installation manifest."
-
-    if ! sudo install \
-        -o root \
-        -g root \
-        -m 0644 \
-        "${manifest_source}" \
-        "${STAGING_DIRECTORY}/${THEME_MANIFEST}"; then
-
-        die "Unable to install theme manifest."
+    if sudo -n test -e "$THEME_DIRECTORY" ||
+       sudo -n test -L "$THEME_DIRECTORY"; then
+        die "The theme destination appeared during installation. Refusing to overwrite it." || return 1
     fi
 
-    # Never replace an existing destination.
-    if sudo test -e "${THEME_DIRECTORY}" ||
-       sudo test -L "${THEME_DIRECTORY}"; then
-
-        die "Theme destination already exists. Refusing to overwrite it."
+    if ! sudo -n mv -Tn -- "$STAGING_DIRECTORY" "$THEME_DIRECTORY"; then
+        die "Unable to move the staged theme into its destination." || return 1
     fi
 
-    if ! sudo mv -T -- "${STAGING_DIRECTORY}" "${THEME_DIRECTORY}"; then
-        die "Unable to finalize theme installation."
+    if sudo -n test -e "$STAGING_DIRECTORY"; then
+        die "The theme installation was skipped because the destination already exists." || return 1
     fi
 
     STAGING_DIRECTORY=""
 
-    log_success "Catppuccin theme installed successfully."
+    log_success "Catppuccin SDDM theme installed."
 }
-
-# ============================================================
-# SDDM Configuration Parsing
-# ============================================================
 
 generate_sddm_configuration() {
     local source_file="$1"
-    local output_file="$2"
+    local destination_file="$2"
 
-    awk \
-        -v theme="${THEME_NAME}" \
-        '
-        BEGIN {
-            in_theme = 0
-            theme_found = 0
-            current_found = 0
-            current_written = 0
-            valid = 1
-        }
-
-        /^[[:space:]]*\[/ {
-            if ($0 !~ /^[[:space:]]*\[[^][]+\][[:space:]]*$/) {
-                valid = 0
-                next
-            }
-
-            if (in_theme && !current_written) {
-                print "Current=" theme
-                current_written = 1
-            }
-
-            section = $0
-            sub(/^[[:space:]]*\[/, "", section)
-            sub(/\][[:space:]]*$/, "", section)
-
-            in_theme = (section == "Theme")
-
-            if (in_theme) {
-                theme_found++
-
-                if (theme_found > 1) {
-                    valid = 0
-                }
-
-                current_written = 0
-            }
-
-            print
-            next
+    awk -v theme="$THEME_NAME" '
+        function emit_current() {
+            print "Current=" theme
+            inserted = 1
         }
 
         {
-            if (
-                in_theme &&
-                $0 ~ /^[[:space:]]*Current[[:space:]]*=/
-            ) {
-                current_found++
-
-                if (current_found > 1) {
-                    valid = 0
+            if ($0 ~ /^[[:space:]]*\[[^]]+\][[:space:]]*([#;].*)?$/) {
+                if (in_theme && !inserted) {
+                    emit_current()
                 }
 
-                if (!current_written) {
-                    print "Current=" theme
-                    current_written = 1
+                section = $0
+                sub(/^[[:space:]]*\[/, "", section)
+                sub(/\].*$/, "", section)
+
+                in_theme = (section == "Theme")
+
+                if (in_theme) {
+                    theme_sections++
                 }
 
+                print
+                next
+            }
+
+            if (in_theme && $0 ~ /^[[:space:]]*Current[[:space:]]*=/) {
+                current_entries++
+
+                if (current_entries > 1) {
+                    invalid = 1
+                    exit 42
+                }
+
+                emit_current()
                 next
             }
 
@@ -959,354 +928,327 @@ generate_sddm_configuration() {
         }
 
         END {
-            if (!valid) {
-                exit 1
+            if (invalid || theme_sections > 1 || current_entries > 1) {
+                exit 42
             }
 
-            if (in_theme && !current_written) {
-                print "Current=" theme
-                current_written = 1
-            }
-
-            if (!theme_found) {
+            if (theme_sections == 0) {
                 if (NR > 0) {
                     print ""
                 }
 
                 print "[Theme]"
-                print "Current=" theme
+                emit_current()
+            } else if (!inserted) {
+                emit_current()
             }
         }
-        ' "${source_file}" > "${output_file}"
+    ' "$source_file" > "$destination_file"
 }
-
-verify_sddm_configuration() {
-    local config_file="$1"
-
-    awk \
-        -v theme="${THEME_NAME}" \
-        '
-        BEGIN {
-            in_theme = 0
-            section_count = 0
-            current_count = 0
-            valid = 1
-        }
-
-        /^[[:space:]]*\[/ {
-            if ($0 !~ /^[[:space:]]*\[[^][]+\][[:space:]]*$/) {
-                valid = 0
-                next
-            }
-
-            section = $0
-            sub(/^[[:space:]]*\[/, "", section)
-            sub(/\][[:space:]]*$/, "", section)
-
-            in_theme = (section == "Theme")
-
-            if (in_theme) {
-                section_count++
-            }
-
-            next
-        }
-
-        {
-            if (
-                in_theme &&
-                $0 ~ /^[[:space:]]*Current[[:space:]]*=/
-            ) {
-                current_count++
-
-                value = $0
-                sub(/^[[:space:]]*Current[[:space:]]*=[[:space:]]*/, "", value)
-                sub(/[[:space:]]*$/, "", value)
-
-                if (value != theme) {
-                    valid = 0
-                }
-            }
-        }
-
-        END {
-            if (
-                !valid ||
-                section_count != 1 ||
-                current_count != 1
-            ) {
-                exit 1
-            }
-
-            exit 0
-        }
-        ' "${config_file}"
-}
-
-# ============================================================
-# SDDM Configuration
-# ============================================================
 
 configure_sddm() {
-    log_info "Configuring SDDM theme..."
+    local original_file="${TEMP_DIR}/sddm.conf.original"
+    local generated_file="${TEMP_DIR}/sddm.conf.generated"
+    local current_hash
+    local original_uid
+    local original_gid
+    local original_mode
 
-    local config_file="${SDDM_CONFIG}"
-    local config_source="${TEMP_DIR}/sddm.conf.source"
-    local config_updated="${TEMP_DIR}/sddm.conf.updated"
+    log_info "Preparing the SDDM configuration."
 
-    local config_owner="0"
-    local config_group="0"
-    local config_mode="644"
-
-    local config_metadata=""
-
-    # Never follow or replace a configuration symlink.
-    if sudo test -L "${config_file}"; then
-        die "${config_file} is a symbolic link. Refusing to modify it."
+    if sudo -n test -L "$SDDM_CONFIG"; then
+        die "The SDDM configuration must not be a symbolic link." || return 1
     fi
 
-    if sudo test -e "${config_file}"; then
-        if ! sudo test -f "${config_file}"; then
-            die "${config_file} is not a regular file."
+    if sudo -n test -e "$SDDM_CONFIG"; then
+        if ! sudo -n test -f "$SDDM_CONFIG"; then
+            die "The SDDM configuration is not a regular file." || return 1
         fi
 
-        config_metadata="$(
-            sudo stat -c '%u:%g:%a' "${config_file}"
-        )" || die "Unable to inspect SDDM configuration metadata."
+        CONFIG_ORIGINAL_EXISTS=1
 
-        IFS=: read -r config_owner config_group config_mode \
-            <<< "${config_metadata}"
-
-        if ! sudo cat "${config_file}" > "${config_source}"; then
-            die "Unable to read existing SDDM configuration."
+        if ! sudo -n cat -- "$SDDM_CONFIG" > "$original_file"; then
+            die "Unable to read the existing SDDM configuration." || return 1
         fi
 
-        # Keep a recoverable copy until verification completes.
-        CONFIG_BACKUP="${TEMP_DIR}/sddm.conf.backup"
+        if ! CONFIG_ORIGINAL_HASH="$(file_sha256 "$original_file")"; then
+            return 1
+        fi
 
-        if ! sudo cp -a -- "${config_file}" "${CONFIG_BACKUP}"; then
-            die "Unable to create SDDM configuration backup."
+        if ! read -r original_uid original_gid original_mode < <(
+            sudo -n stat -c '%u %g %a' -- "$SDDM_CONFIG"
+        ); then
+            die "Unable to inspect the existing SDDM configuration metadata." || return 1
         fi
     else
-        CONFIG_CREATED=1
-        : > "${config_source}"
+        CONFIG_ORIGINAL_EXISTS=0
+        : > "$original_file"
+        original_uid=0
+        original_gid=0
+        original_mode=644
     fi
 
-    if ! generate_sddm_configuration \
-        "${config_source}" \
-        "${config_updated}"; then
-
-        die "Existing SDDM configuration is malformed or ambiguous."
+    if ! generate_sddm_configuration "$original_file" "$generated_file"; then
+        die "The existing SDDM configuration contains duplicate Theme sections or Current entries." || return 1
     fi
 
-    if ! verify_sddm_configuration "${config_updated}"; then
-        die "Generated SDDM configuration failed validation."
-    fi
-
-    # Avoid unnecessary writes.
-    if sudo test -f "${config_file}" &&
-       cmp -s "${config_source}" "${config_updated}"; then
-
-        log_success "SDDM configuration already uses the selected theme."
+    if cmp -s -- "$original_file" "$generated_file"; then
+        log_success "SDDM configuration is already correct."
         return 0
     fi
 
-    CONFIG_TEMP="$(
-        sudo mktemp "${config_file}.hetfs.XXXXXX"
-    )" || die "Unable to create temporary SDDM configuration."
+    if (( CONFIG_ORIGINAL_EXISTS == 1 )); then
+        if ! CONFIG_BACKUP="$(sudo -n mktemp /etc/.sddm.conf.hetfs-backup.XXXXXX)"; then
+            die "Unable to create the SDDM configuration backup." || return 1
+        fi
 
-    if ! sudo install \
-        -o "${config_owner}" \
-        -g "${config_group}" \
-        -m "${config_mode}" \
-        "${config_updated}" \
-        "${CONFIG_TEMP}"; then
-
-        die "Unable to prepare SDDM configuration."
+        if ! sudo -n cp -a -- "$SDDM_CONFIG" "$CONFIG_BACKUP"; then
+            die "Unable to preserve the existing SDDM configuration." || return 1
+        fi
     fi
 
-    if ! sudo mv -fT -- "${CONFIG_TEMP}" "${config_file}"; then
-        die "Unable to atomically update SDDM configuration."
+    if ! CONFIG_TEMP="$(sudo -n mktemp /etc/.sddm.conf.hetfs.XXXXXX)"; then
+        die "Unable to create a temporary SDDM configuration." || return 1
+    fi
+
+    if ! sudo -n install \
+        -o "$original_uid" \
+        -g "$original_gid" \
+        -m "$original_mode" \
+        -- "$generated_file" "$CONFIG_TEMP"; then
+        die "Unable to prepare the new SDDM configuration." || return 1
+    fi
+
+    if (( CONFIG_ORIGINAL_EXISTS == 1 )); then
+        if ! current_hash="$(sudo -n sha256sum -- "$SDDM_CONFIG")"; then
+            die "Unable to recheck the existing SDDM configuration." || return 1
+        fi
+
+        current_hash="${current_hash%% *}"
+
+        if [[ "$current_hash" != "$CONFIG_ORIGINAL_HASH" ]]; then
+            die "The SDDM configuration changed during installation. Refusing to overwrite it." || return 1
+        fi
+    elif sudo -n test -e "$SDDM_CONFIG" || sudo -n test -L "$SDDM_CONFIG"; then
+        die "An SDDM configuration appeared during installation. Refusing to overwrite it." || return 1
+    fi
+
+    if ! CONFIG_APPLIED_HASH="$(file_sha256 "$generated_file")"; then
+        return 1
+    fi
+
+    if ! sudo -n mv -fT -- "$CONFIG_TEMP" "$SDDM_CONFIG"; then
+        die "Unable to apply the SDDM configuration." || return 1
     fi
 
     CONFIG_TEMP=""
     CONFIG_CHANGED=1
 
-    # Verify the actual committed configuration.
-    if ! sudo cat "${config_file}" > "${config_source}"; then
-        die "Unable to read committed SDDM configuration."
-    fi
-
-    if ! verify_sddm_configuration "${config_source}"; then
-        die "Committed SDDM configuration failed verification."
-    fi
-
     log_success "SDDM configuration updated."
 }
 
-# ============================================================
-# Configuration Rollback
-# ============================================================
-
-rollback_configuration() {
-    if (( CONFIG_CHANGED == 0 )); then
-        return 0
+verify_sddm_configuration() {
+    if [[ -L "$SDDM_CONFIG" ]] || ! sudo -n test -f "$SDDM_CONFIG"; then
+        die "The resulting SDDM configuration is missing or unsafe." || return 1
     fi
 
-    log_warning "Restoring previous SDDM configuration..."
+    if ! sudo -n awk -v theme="$THEME_NAME" '
+        {
+            if ($0 ~ /^[[:space:]]*\[[^]]+\][[:space:]]*([#;].*)?$/) {
+                section = $0
+                sub(/^[[:space:]]*\[/, "", section)
+                sub(/\].*$/, "", section)
 
-    if (( CONFIG_CREATED == 1 )); then
-        if ! sudo rm -f -- "${SDDM_CONFIG}"; then
-            log_error "Unable to remove newly created SDDM configuration."
-            return 1
-        fi
-    else
-        if [[ -z "${CONFIG_BACKUP}" ||
-              ! -f "${CONFIG_BACKUP}" ]]; then
+                in_theme = (section == "Theme")
 
-            log_error "Previous SDDM configuration backup is unavailable."
-            return 1
-        fi
+                if (in_theme) {
+                    theme_sections++
+                }
 
-        local rollback_file=""
+                next
+            }
 
-        rollback_file="$(
-            sudo mktemp "${SDDM_CONFIG}.hetfs-rollback.XXXXXX"
-        )" || {
-            log_error "Unable to create rollback configuration."
-            return 1
+            if (in_theme && $0 ~ /^[[:space:]]*Current[[:space:]]*=/) {
+                current_entries++
+
+                value = $0
+                sub(/^[[:space:]]*Current[[:space:]]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]*[#;].*$/, "", value)
+
+                if (value != theme) {
+                    invalid = 1
+                }
+            }
         }
 
-        if ! sudo cp -a \
-            "${CONFIG_BACKUP}" \
-            "${rollback_file}"; then
-
-            sudo rm -f -- "${rollback_file}" || true
-
-            log_error "Unable to restore previous configuration metadata."
-            return 1
-        fi
-
-        if ! sudo mv -fT -- "${rollback_file}" "${SDDM_CONFIG}"; then
-            sudo rm -f -- "${rollback_file}" || true
-
-            log_error "Unable to restore previous SDDM configuration."
-            return 1
-        fi
+        END {
+            if (invalid ||
+                theme_sections != 1 ||
+                current_entries != 1) {
+                exit 1
+            }
+        }
+    ' "$SDDM_CONFIG"; then
+        die "The resulting SDDM Theme configuration failed verification." || return 1
     fi
 
-    CONFIG_CHANGED=0
-
-    log_success "Previous SDDM configuration restored."
+    log_success "SDDM configuration verified."
 }
 
-# ============================================================
-# Installation Verification
-# ============================================================
+verify_theme_installation() {
+    local manifest_path="${THEME_DIRECTORY}/${THEME_MANIFEST}"
 
-verify_installation() {
-    log_info "Verifying Catppuccin SDDM installation..."
-
-    if ! sudo test -d "${THEME_DIRECTORY}" ||
-       sudo test -L "${THEME_DIRECTORY}"; then
-
-        rollback_configuration
-        die "Installed theme directory is missing or unsafe."
+    if sudo -n test -L "$THEME_DIRECTORY" ||
+       ! sudo -n test -d "$THEME_DIRECTORY"; then
+        die "The installed theme directory is missing or unsafe." || return 1
     fi
 
-    if ! sudo test -f "${THEME_DIRECTORY}/Main.qml" ||
-       ! sudo test -f "${THEME_DIRECTORY}/metadata.desktop"; then
-
-        rollback_configuration
-        die "Required Catppuccin theme files are missing."
+    if sudo -n test -L "${THEME_DIRECTORY}/Main.qml" ||
+       ! sudo -n test -f "${THEME_DIRECTORY}/Main.qml"; then
+        die "The installed Main.qml file is missing or unsafe." || return 1
     fi
 
-    if ! sudo test -f "${THEME_DIRECTORY}/${THEME_MANIFEST}"; then
-        rollback_configuration
-        die "HETFS installation manifest is missing."
+    if sudo -n test -L "${THEME_DIRECTORY}/metadata.desktop" ||
+       ! sudo -n test -f "${THEME_DIRECTORY}/metadata.desktop"; then
+        die "The installed metadata.desktop file is missing or unsafe." || return 1
     fi
 
-    local installed_digest=""
-
-    installed_digest="$(
-        sudo awk -F= '$1 == "sha256" {print $2}' \
-            "${THEME_DIRECTORY}/${THEME_MANIFEST}"
-    )" || {
-        rollback_configuration
-        die "Unable to verify theme installation manifest."
-    }
-
-    if [[ "${installed_digest}" != "${ARCHIVE_SHA256}" ]]; then
-        rollback_configuration
-        die "Installed theme manifest checksum does not match."
+    if sudo -n test -L "$manifest_path" ||
+       ! sudo -n test -f "$manifest_path"; then
+        die "The installed theme manifest is missing or unsafe." || return 1
     fi
 
-    local config_check="${TEMP_DIR}/sddm.conf.verify"
-
-    if ! sudo cat "${SDDM_CONFIG}" > "${config_check}"; then
-        rollback_configuration
-        die "Unable to read final SDDM configuration."
+    if ! sudo -n awk 'END { exit (NR == 2 ? 0 : 1) }' "$manifest_path"; then
+        die "The installed theme manifest has an invalid structure." || return 1
     fi
 
-    if ! verify_sddm_configuration "${config_check}"; then
-        rollback_configuration
-        die "SDDM theme configuration verification failed."
+    if ! sudo -n grep -Fxq "release=${UPSTREAM_RELEASE}" "$manifest_path"; then
+        die "The installed theme release does not match the pinned release." || return 1
     fi
 
-    if ! systemctl cat sddm.service >/dev/null 2>&1; then
-        rollback_configuration
-        die "SDDM service verification failed."
+    if ! sudo -n grep -Fxq "sha256=${ARCHIVE_SHA256}" "$manifest_path"; then
+        die "The installed theme manifest digest does not match." || return 1
     fi
 
-    CONFIG_CHANGED=0
-
-    log_success "Catppuccin SDDM installation verified."
+    log_success "Installed theme structure and manifest verified."
 }
 
-# ============================================================
-# Main
-# ============================================================
+commit_configuration() {
+    if (( CONFIG_CHANGED == 1 )); then
+        if [[ -n "$CONFIG_BACKUP" ]]; then
+            if sudo -n rm -f -- "$CONFIG_BACKUP"; then
+                CONFIG_BACKUP=""
+            else
+                log_warning "The SDDM configuration backup could not be removed: ${CONFIG_BACKUP}"
+            fi
+        fi
+
+        CONFIG_CHANGED=0
+    fi
+}
 
 main() {
-    printf '\n'
-    printf '%s\n' "============================================"
-    printf '%s\n' " HETFS Catppuccin SDDM Theme"
-    printf '%s\n' "============================================"
-    printf '\n'
+    local parse_status
+    local installation_state
 
-    log_info "Theme: ${THEME_NAME}"
-    log_info "Upstream repository: ${UPSTREAM_REPOSITORY}"
-    log_info "Upstream release: ${UPSTREAM_RELEASE}"
+    parse_arguments "$@"
+    parse_status=$?
 
-    validate_environment
+    case "$parse_status" in
+        10)
+            print_usage
+            return 0
+            ;;
+        2)
+            print_usage >&2
+            return 2
+            ;;
+        0)
+            ;;
+        *)
+            return 2
+            ;;
+    esac
 
-    acquire_installation_lock
+    set -Eeuo pipefail
+    IFS=$' \t\n'
 
-    verify_dependencies
+    initialize_constants
+    initialize_runtime_state
 
-    create_workspace
+    trap cleanup EXIT
 
-    download_theme
+    log_info "Starting the HETFS Catppuccin SDDM theme installer."
 
-    validate_archive
+    if ! check_environment; then
+        return 1
+    fi
 
-    install_theme
+    if ! download_release; then
+        return 1
+    fi
 
-    configure_sddm
+    if ! validate_archive; then
+        return 1
+    fi
 
-    verify_installation
+    if ! extract_theme; then
+        return 1
+    fi
 
-    printf '\n'
-    printf '%s\n' "============================================"
-    log_success "Catppuccin SDDM setup completed."
-    printf '%s\n' "============================================"
-    printf '\n'
+    if ! installation_state="$(get_installation_state)"; then
+        die "Unable to determine the existing theme installation state." || return 1
+    fi
 
+    case "$installation_state" in
+        NOT_INSTALLED)
+            log_info "No existing HETFS-managed theme installation found."
+
+            if ! install_theme; then
+                return 1
+            fi
+            ;;
+        INSTALLED_MATCHING)
+            log_success "The expected theme release is already installed."
+            ;;
+        EXISTING_UNVERIFIED)
+            die "An existing theme installation cannot be verified. Refusing to overwrite it." || return 1
+            ;;
+        UPGRADE_REQUIRED)
+            die "A different theme release or archive digest is installed. Manual replacement is required." || return 1
+            ;;
+        UNSAFE)
+            die "The existing theme destination is unsafe." || return 1
+            ;;
+        *)
+            die "Unexpected theme installation state: ${installation_state}" || return 1
+            ;;
+    esac
+
+    if ! configure_sddm; then
+        return 1
+    fi
+
+    if ! verify_theme_installation; then
+        return 1
+    fi
+
+    if ! verify_sddm_configuration; then
+        return 1
+    fi
+
+    commit_configuration
+
+    log_success "Catppuccin SDDM theme installation completed."
     log_info "Theme: ${THEME_NAME}"
     log_info "Location: ${THEME_DIRECTORY}"
     log_info "Configuration: ${SDDM_CONFIG}"
-    log_info "Release: ${UPSTREAM_RELEASE}"
     log_info "SDDM was not restarted or enabled."
+
+    return 0
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+    exit $?
+fi
