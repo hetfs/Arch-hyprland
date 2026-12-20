@@ -1,7 +1,26 @@
-Arch-Hyprland - Sharing a scripts to install hyprland git or non-git versions 
+Hyprland Installation Scripts
 
-Basically created this script so I can easily switch to git and non-git version of hyprland on Arch Linux
+Scripts for switching between the stable and Git versions of Hyprland on Arch Linux.
 
+These scripts simplify switching between Hyprland package variants without manually managing the installation process.
+
+Usage
+
+Make the script executable:
 
 chmod +x actions.sh
+
+Run it:
+
 ./actions.sh
+
+Requirements
+
+- Arch Linux
+- Bash
+- Pacman
+- Appropriate privileges for package installation and removal
+
+Notes
+
+Review the script before execution. Package changes may affect your existing Hyprland installation and its dependencies.
