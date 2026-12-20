@@ -55,7 +55,7 @@ readonly SCRIPT_DIR="$(
         pwd -P
 )"
 
-readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/00-functions.sh"
+readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
 readonly PACKAGE_NAME="yay-bin"
 readonly EXECUTABLE_NAME="yay"
 readonly AUR_REPOSITORY="https://aur.archlinux.org/yay-bin.git"
@@ -77,7 +77,7 @@ if [[ -L "${SHARED_FUNCTIONS}" ||
     exit 1
 fi
 
-# shellcheck source=install-scripts/00-functions.sh
+# shellcheck source=install-scripts/Global_functions.sh
 source "${SHARED_FUNCTIONS}"
 
 # ============================================================
