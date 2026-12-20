@@ -18,7 +18,7 @@
 #   - Verify dotfiles deployment prerequisites.
 #   - Install chezmoi from the official Arch repositories when missing.
 #   - Initialize the external HETFS archdotfiles source when absent.
-#   - Verify the initialized source repository and its origin.
+#   - Reuse an existing source only when its repository origin is approved.
 #   - Display proposed configuration changes for review.
 #
 # Ownership:
@@ -34,8 +34,12 @@
 #   - Never automatically apply configuration changes.
 #   - Never modify system services or the login shell.
 #   - Never run a full system upgrade.
+#   - Never install packages or initialize repositories during dry-run.
 #
-# The parent installer owns logging and output capture.
+# Parent installer:
+#   - Owns logging and output capture.
+#   - Executes this script from the repository root.
+#   - May pass --dry-run.
 #
 
 set -Eeuo pipefail
@@ -59,6 +63,12 @@ readonly SCRIPT_DIR="$(
 readonly GLOBAL_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
 
 # ============================================================
+# Runtime state
+# ============================================================
+
+DRY_RUN=false
+
+# ============================================================
 # Shared library
 # ============================================================
 
@@ -71,6 +81,62 @@ fi
 
 # shellcheck source=install-scripts/Global_functions.sh
 source "${GLOBAL_FUNCTIONS}"
+
+# ============================================================
+# Argument handling
+# ============================================================
+
+usage() {
+    cat <<'EOF'
+Usage:
+  bash install-scripts/dotfiles-main.sh [OPTIONS]
+
+Options:
+  --dry-run    Show the intended operation without making changes.
+  -h, --help   Display this help message.
+
+Behavior:
+  - Installs chezmoi when it is missing.
+  - Initializes hetfs/archdotfiles when no source exists.
+  - Reuses an existing source only when its origin is approved.
+  - Displays proposed changes using chezmoi diff.
+  - Does not automatically apply configuration changes.
+EOF
+}
+
+parse_arguments() {
+    local argument
+    local dry_run_seen=false
+
+    for argument in "$@"; do
+        case "${argument}" in
+            --dry-run)
+                if [[ "${dry_run_seen}" == true ]]; then
+                    printf '%s Duplicate --dry-run argument.\n' \
+                        "${ERROR}" >&2
+                    return 2
+                fi
+
+                DRY_RUN=true
+                dry_run_seen=true
+                ;;
+
+            -h|--help)
+                usage
+                exit 0
+                ;;
+
+            *)
+                printf '%s Unknown argument: %s\n' \
+                    "${ERROR}" "${argument}" >&2
+                usage >&2
+                return 2
+                ;;
+        esac
+    done
+
+    return 0
+}
 
 # ============================================================
 # Runtime validation
@@ -96,8 +162,6 @@ validate_environment() {
     fi
 
     require_command realpath || return 1
-    require_command pacman || return 1
-    require_command sudo || return 1
     require_command git || return 1
 
     if [[ ! -d "${HOME}" || ! -w "${HOME}" ]]; then
@@ -112,8 +176,14 @@ validate_environment() {
         return 1
     }
 
-    if [[ ! -d "${resolved_home}" ]]; then
-        printf '%s Resolved home path is not a directory.\n' \
+    if [[ ! -d "${resolved_home}" || ! -w "${resolved_home}" ]]; then
+        printf '%s Resolved home directory is unavailable or not writable.\n' \
+            "${ERROR}" >&2
+        return 1
+    fi
+
+    if [[ ! -O "${resolved_home}" ]]; then
+        printf '%s Resolved home directory is not owned by the invoking user.\n' \
             "${ERROR}" >&2
         return 1
     fi
@@ -133,16 +203,29 @@ install_chezmoi() {
         return 0
     fi
 
+    if [[ "${DRY_RUN}" == true ]]; then
+        printf '%s Dry-run: chezmoi would be installed from the official Arch repositories.\n' \
+            "${NOTE}"
+        return 0
+    fi
+
     printf '%s chezmoi is not installed.\n' "${NOTE}"
     printf '%s Installing chezmoi from the official Arch repositories.\n' \
         "${INFO}"
+
+    require_command pacman || return 1
+    require_command sudo || return 1
 
     install_package_pacman chezmoi || {
         printf '%s Could not install chezmoi.\n' "${ERROR}" >&2
         return 1
     }
 
-    require_command chezmoi || return 1
+    require_command chezmoi || {
+        printf '%s chezmoi is unavailable after installation.\n' \
+            "${ERROR}" >&2
+        return 1
+    }
 
     printf '%s chezmoi installation verified.\n' "${OK}"
 
@@ -159,7 +242,7 @@ normalize_repository_url() {
     # Remove a trailing slash.
     repository_url="${repository_url%/}"
 
-    # Treat HTTPS and SSH URLs with or without .git as equivalent.
+    # Treat URLs with and without the .git suffix as equivalent.
     repository_url="${repository_url%.git}"
 
     printf '%s\n' "${repository_url}"
@@ -177,6 +260,7 @@ is_approved_repository_url() {
         "ssh://git@github.com/hetfs/archdotfiles")
             return 0
             ;;
+
         *)
             return 1
             ;;
@@ -196,7 +280,9 @@ resolve_chezmoi_source() {
         return 1
     }
 
-    if [[ -z "${source_directory}" || "${source_directory}" != /* ]]; then
+    if [[ -z "${source_directory}" ||
+          "${source_directory}" != /* ||
+          "${source_directory}" == *$'\n'* ]]; then
         printf '%s Invalid chezmoi source directory: %s\n' \
             "${ERROR}" "${source_directory}" >&2
         return 1
@@ -234,6 +320,12 @@ verify_dotfiles_repository() {
             "${ERROR}" >&2
         return 1
     }
+
+    if [[ ! -O "${resolved_source}" ]]; then
+        printf '%s The chezmoi source directory is not owned by the invoking user.\n' \
+            "${ERROR}" >&2
+        return 1
+    fi
 
     repository_root="$(
         git -C "${resolved_source}" rev-parse --show-toplevel 2>/dev/null
@@ -316,12 +408,18 @@ initialize_dotfiles_repository() {
         return 0
     fi
 
-    printf '\n%s Initializing HETFS archdotfiles.\n' "${INFO}"
+    if [[ "${DRY_RUN}" == true ]]; then
+        printf '%s Dry-run: would initialize %s.\n' \
+            "${NOTE}" "${DOTFILES_REPOSITORY}"
+        return 0
+    fi
+
+    printf '\n%s Initializing external dotfiles repository.\n' "${INFO}"
     printf '%s Repository: %s\n' \
         "${INFO}" "${DOTFILES_REPOSITORY}"
 
     # Deliberately omit --apply.
-    # Configuration changes must be reviewed before deployment.
+    # Initialization retrieves the source but does not deploy its contents.
     if ! chezmoi init "${DOTFILES_REPOSITORY}"; then
         printf '%s chezmoi initialization failed.\n' "${ERROR}" >&2
         return 1
@@ -331,7 +429,8 @@ initialize_dotfiles_repository() {
 
     verify_dotfiles_repository "${source_directory}" || return 1
 
-    printf '%s HETFS archdotfiles initialized successfully.\n' "${OK}"
+    printf '%s External dotfiles repository initialized successfully.\n' \
+        "${OK}"
 
     return 0
 }
@@ -341,6 +440,11 @@ initialize_dotfiles_repository() {
 # ============================================================
 
 review_dotfiles_changes() {
+    if [[ "${DRY_RUN}" == true ]]; then
+        printf '%s Dry-run: chezmoi diff was not executed.\n' "${NOTE}"
+        return 0
+    fi
+
     printf '\n%s Reviewing proposed dotfiles changes.\n' "${INFO}"
     printf '%s Running chezmoi diff.\n' "${NOTE}"
 
@@ -365,6 +469,21 @@ review_dotfiles_changes() {
 }
 
 # ============================================================
+# Dry-run summary
+# ============================================================
+
+show_dry_run_summary() {
+    printf '\n%s Dry-run completed. No system or user configuration changes were made.\n' \
+        "${OK}"
+
+    printf '%s Planned operation: prepare the external %s source and review its proposed changes.\n' \
+        "${INFO}" "${DOTFILES_REPOSITORY_NAME}"
+
+    printf '%s No chezmoi apply operation will be performed automatically.\n' \
+        "${INFO}"
+}
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -373,9 +492,21 @@ main() {
     printf '%s Source: %s\n' \
         "${INFO}" "${DOTFILES_REPOSITORY}"
 
+    parse_arguments "$@" || return $?
+
     validate_environment || return 1
 
+    if [[ "${DRY_RUN}" == true ]]; then
+        printf '\n%s Dry-run mode enabled.\n' "${NOTE}"
+    fi
+
     install_chezmoi || return 1
+
+    if [[ "${DRY_RUN}" == true ]] &&
+       ! command -v chezmoi >/dev/null 2>&1; then
+        show_dry_run_summary
+        return 0
+    fi
 
     require_command git || return 1
     require_command chezmoi || return 1
@@ -383,6 +514,11 @@ main() {
     initialize_dotfiles_repository || return 1
 
     review_dotfiles_changes || return 1
+
+    if [[ "${DRY_RUN}" == true ]]; then
+        show_dry_run_summary
+        return 0
+    fi
 
     printf '\n%s Dotfiles initialization and review completed.\n' \
         "${OK}"
