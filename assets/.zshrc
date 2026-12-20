@@ -1,7 +1,16 @@
-# If you come from bash you might have to change your $PATH.
-# export PATH=$HOME/bin:/usr/local/bin:$PATH
+
+# ============================================================
+# Environment
+# ============================================================
+
+# If you come from Bash, you might have to change your $PATH.
+# export PATH="$HOME/bin:/usr/local/bin:$PATH"
 
 export ZSH="$HOME/.oh-my-zsh"
+
+# ============================================================
+# Oh My Zsh
+# ============================================================
 
 ZSH_THEME="agnosterzak"
 
@@ -12,30 +21,53 @@ plugins=(
     zsh-syntax-highlighting
 )
 
-source $ZSH/oh-my-zsh.sh
+source "$ZSH/oh-my-zsh.sh"
 
-# Check archlinux plugin commands here
+# Arch Linux plugin documentation:
 # https://github.com/ohmyzsh/ohmyzsh/tree/master/plugins/archlinux
 
-# Display Pokemon-colorscripts
-# Project page: https://gitlab.com/phoneybadger/pokemon-colorscripts#on-other-distros-and-macos
-#pokemon-colorscripts --no-title -s -r #without fastfetch
-#pokemon-colorscripts --no-title -s -r | fastfetch -c $HOME/.config/fastfetch/config-pokemon.jsonc --logo-type file-raw --logo-height 10 --logo-width 5 --logo -
+# ============================================================
+# Terminal Startup
+# ============================================================
 
-# fastfetch. Will be disabled if above colorscript was chosen to install
-fastfetch -c $HOME/.config/fastfetch/config-compact.jsonc
+# Pokemon Color Scripts:
+# https://gitlab.com/phoneybadger/pokemon-colorscripts
 
-# Set-up icons for files/directories in terminal using lsd
+# Display Pokemon without Fastfetch.
+# pokemon-colorscripts --no-title -s -r
+
+# Display Pokemon with Fastfetch.
+# Enable with the HETFS zsh_pokemon.sh installer.
+# pokemon-colorscripts --no-title -s -r | fastfetch -c $HOME/.config/fastfetch/config-pokemon.jsonc --logo-type file-raw --logo-height 10 --logo-width 5 --logo -
+
+# Default compact Fastfetch startup.
+# Disabled automatically when Pokemon integration is enabled.
+fastfetch -c "$HOME/.config/fastfetch/config-compact.jsonc"
+
+# ============================================================
+# Aliases
+# ============================================================
+
+# File and directory listings.
 alias ls='lsd'
 alias l='ls -l'
 alias la='ls -a'
 alias lla='ls -la'
 alias lt='ls --tree'
 
-# Set-up FZF key bindings (CTRL R for fuzzy history finder)
+# ============================================================
+# FZF
+# ============================================================
+
+# CTRL+R: Fuzzy history search.
 source <(fzf --zsh)
 
-HISTFILE=~/.zsh_history
+# ============================================================
+# History
+# ============================================================
+
+HISTFILE="$HOME/.zsh_history"
 HISTSIZE=10000
 SAVEHIST=10000
-setopt appendhistory
+
+setopt APPEND_HISTORY
