@@ -11,24 +11,47 @@
 #   - Standard GNU utilities
 #
 # These tests do not execute installation modules or modify the host system.
+#
+# Coverage:
+#   - Installer functions load without running main().
+#   - Optional features default to OFF.
+#   - Registered modules exist.
+#   - Approved presets load successfully.
+#   - Presets cannot enable unregistered options.
+#   - Invalid presets do not partially modify option state.
+#   - Dotfiles deployment is registered correctly.
+#   - Optional module dispatch uses the expected module.
+#   - Dependency validation accepts a valid dots selection.
 
 set -Eeuo pipefail
+IFS=$' \t\n'
 
 readonly ROOT_DIR="$(
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &&
         pwd -P
 )"
 
+temporary_root=""
+
 # ------------------------------------------------------------
 # Test lifecycle
 # ------------------------------------------------------------
 
-temporary_root=""
-
 cleanup() {
+    local status=$?
+
+    trap - EXIT
+
     if [[ -n "$temporary_root" && -d "$temporary_root" ]]; then
-        rm -rf -- "$temporary_root"
+        if ! rm -rf -- "$temporary_root"; then
+            printf '[WARN] Could not remove temporary test directory: %s\n' \
+                "$temporary_root" >&2
+
+            (( status == 0 )) && status=1
+        fi
     fi
+
+    exit "$status"
 }
 
 trap cleanup EXIT
@@ -45,87 +68,134 @@ pass() {
 }
 
 assert_function() {
-    local function_name="$1"
+    local function_name="${1:-}"
 
     declare -F "$function_name" >/dev/null ||
         fail "Required installer function '${function_name}' is missing."
 }
 
-assert_unavailable() {
-    local option="$1"
+assert_equal() {
+    local expected="${1:-}"
+    local actual="${2:-}"
+    local description="${3:-Values differ.}"
 
-    if option_scripts_available "$option"; then
-        fail "Expected option '${option}' to be unavailable."
-    fi
+    [[ "$actual" == "$expected" ]] ||
+        fail "${description} Expected '${expected}', got '${actual}'."
+}
+
+assert_file() {
+    local path="${1:-}"
+
+    [[ -f "$path" && ! -L "$path" && -r "$path" ]] ||
+        fail "Expected a readable regular file: ${path}"
 }
 
 # ------------------------------------------------------------
 # Load installer functions
 # ------------------------------------------------------------
 
-# install.sh must expose its functions without executing main().
+# install.sh exposes its functions without running main().
 # shellcheck source=../install.sh
 source "${ROOT_DIR}/install.sh"
 
-# The test runner controls its own traps and logging.
-trap - ERR
-trap - EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
+# The test runner owns its lifecycle and output.
 log_message() {
     :
 }
 
-# Confirm the installer exposes the functions this suite exercises.
 for function_name in \
     initialize_option_state \
     option_scripts_available \
+    option_offered \
     load_preset \
-    validate_selected_options \
+    resolve_preset_path \
+    validate_option_dependencies \
     run_option_modules \
-    install_selected_options; do
+    install_selected_options \
+    has_option; do
     assert_function "$function_name"
 done
 
-pass "Installer functions can be loaded without running the installer."
+pass "Installer functions load without running main()."
 
 # ------------------------------------------------------------
-# Default state
+# Default option state
 # ------------------------------------------------------------
 
 initialize_option_state
 
 for option in "${OPTION_KEYS[@]}"; do
-    [[ "${option_state[$option]}" == OFF ]] ||
-        fail "Option '${option}' must default to OFF."
+    assert_equal \
+        "OFF" \
+        "${option_state[$option]}" \
+        "Optional feature '${option}' must default to OFF."
 done
 
 pass "All optional features default to OFF."
 
 # ------------------------------------------------------------
+# Option registry integrity
+# ------------------------------------------------------------
+
+for option in "${OPTION_KEYS[@]}"; do
+    [[ -n "${OPTION_SCRIPTS[$option]:-}" ]] ||
+        fail "Option '${option}' has no registered installation module."
+
+    option_scripts_available "$option" ||
+        fail "Option '${option}' references a missing or invalid module."
+done
+
+pass "Every registered option references available installation modules."
+
+# ------------------------------------------------------------
 # Dotfiles integration boundary
 # ------------------------------------------------------------
 
-[[ -z "${OPTION_SCRIPTS[dots]:-}" ]] ||
-    fail "The unavailable dots feature must not reference an installer module."
+assert_equal \
+    "dotfiles-main.sh" \
+    "${OPTION_SCRIPTS[dots]:-}" \
+    "The dots option must map to dotfiles-main.sh."
 
-assert_unavailable dots
+assert_file "${SCRIPT_DIRECTORY}/dotfiles-main.sh"
 
-pass "Dotfiles integration is not registered as an executable module."
+option_scripts_available dots ||
+    fail "The dotfiles integration module is unavailable."
+
+assert_equal \
+    "OFF" \
+    "${option_state[dots]}" \
+    "Dotfiles deployment must remain disabled by default."
+
+pass "Dotfiles deployment is registered and remains opt-in."
 
 # ------------------------------------------------------------
 # Approved preset validation
 # ------------------------------------------------------------
 
-for preset in default.conf minimal.conf gaming.conf; do
+readonly -a EXPECTED_PRESETS=(
+    default.conf
+    minimal.conf
+    gaming.conf
+)
+
+assert_equal \
+    "${#EXPECTED_PRESETS[@]}" \
+    "${#APPROVED_PRESETS[@]}" \
+    "Unexpected number of approved presets."
+
+for preset in "${EXPECTED_PRESETS[@]}"; do
+    contains "$preset" "${APPROVED_PRESETS[@]}" ||
+        fail "Preset '${preset}' is not in the approved preset registry."
+
     initialize_option_state
 
     load_preset "$preset" ||
         fail "Approved preset '${preset}' failed validation."
 
-    [[ "${option_state[dots]}" == OFF ]] ||
-        fail "Preset '${preset}' must explicitly disable dotfiles."
+    assert_equal \
+        "OFF" \
+        "${option_state[dots]}" \
+        "Preset '${preset}' must leave dotfiles deployment disabled."
 
     for option in "${OPTION_KEYS[@]}"; do
         if [[ "${option_state[$option]}" == ON ]]; then
@@ -134,11 +204,29 @@ for preset in default.conf minimal.conf gaming.conf; do
         fi
     done
 
-    pass "Preset '${preset}' loads with valid options."
+    pass "Approved preset '${preset}' loads successfully."
 done
 
 # ------------------------------------------------------------
-# Preset rejection for unavailable features
+# Preset path validation
+# ------------------------------------------------------------
+
+if resolve_preset_path "../install.sh" >/dev/null 2>&1; then
+    fail "Preset path traversal was accepted."
+fi
+
+if resolve_preset_path "/etc/passwd" >/dev/null 2>&1; then
+    fail "An external preset path was accepted."
+fi
+
+if resolve_preset_path "unknown.conf" >/dev/null 2>&1; then
+    fail "An unapproved preset name was accepted."
+fi
+
+pass "Preset path validation rejects unapproved paths."
+
+# ------------------------------------------------------------
+# Invalid preset fixtures
 # ------------------------------------------------------------
 
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/hetfs-preset-tests.XXXXXXXX")"
@@ -149,91 +237,210 @@ mkdir -p -- \
 
 cp -- "${ROOT_DIR}/install.sh" "${temporary_root}/install.sh"
 
-cp -- \
-    "${ROOT_DIR}/presets/gaming.conf" \
-    "${temporary_root}/presets/gaming.conf"
+cp -a -- \
+    "${ROOT_DIR}/presets/." \
+    "${temporary_root}/presets/"
 
 cp -a -- \
     "${ROOT_DIR}/install-scripts/." \
     "${temporary_root}/install-scripts/"
 
-# Simulate a preset attempting to enable the unavailable dots feature.
-sed -i 's/^dots=OFF$/dots=ON/' \
-    "${temporary_root}/presets/gaming.conf"
+assert_rejected_preset() {
+    local description="${1:-}"
+    local contents="${2:-}"
+    local expected_message="${3:-}"
+    local output=""
 
-[[ "$(grep -c '^dots=ON$' "${temporary_root}/presets/gaming.conf")" == 1 ]] ||
-    fail "Unable to prepare the unavailable-feature test fixture."
+    printf '%s\n' "$contents" \
+        > "${temporary_root}/presets/gaming.conf"
 
-if preset_output="$(
-    bash -c '
-        set -Eeuo pipefail
+    if output="$(
+        bash -c '
+            set -Eeuo pipefail
 
-        source "$1"
+            source "$1"
 
-        trap - ERR EXIT INT TERM
+            log_message() {
+                printf "%s\n" "$*" >&2
+            }
 
-        log_message() {
-            printf "%s\n" "$*" >&2
-        }
+            initialize_option_state
 
-        initialize_option_state
+            # Confirm failed parsing does not overwrite existing state.
+            option_state[bluetooth]="ON"
+            option_state[dots]="OFF"
 
-        if load_preset gaming.conf; then
-            printf "Preset unexpectedly accepted.\n" >&2
-            exit 10
-        fi
+            if load_preset gaming.conf; then
+                printf "Invalid preset was unexpectedly accepted.\n" >&2
+                exit 10
+            fi
 
-        [[ "${option_state[dots]}" == OFF ]] || {
-            printf "Failed preset partially modified option state.\n" >&2
-            exit 11
-        }
-    ' _ "${temporary_root}/install.sh" 2>&1
-)"; then
-    fail "Preset validation accepted dots=ON."
-fi
+            [[ "${option_state[bluetooth]}" == ON ]] || {
+                printf "Existing option state was modified.\n" >&2
+                exit 11
+            }
 
-[[ "$preset_output" == *"Preset enables unavailable option 'dots'"* ]] ||
-    fail "Preset rejection did not report the unavailable dots option."
+            [[ "${option_state[dots]}" == OFF ]] || {
+                printf "Dotfiles option state was modified.\n" >&2
+                exit 12
+            }
+        ' _ "${temporary_root}/install.sh" 2>&1
+    )"; then
+        fail "${description}: invalid preset was accepted."
+    fi
 
-pass "Presets reject unavailable features without partially applying state."
+    [[ "$output" == *"$expected_message"* ]] ||
+        fail "${description}: expected validation message was not reported. Output: ${output}"
+
+    pass "$description"
+}
+
+assert_rejected_preset \
+    "Unregistered preset options are rejected" \
+    "$(cat <<'PRESET'
+bluetooth=OFF
+unknown_feature=ON
+dots=OFF
+PRESET
+)" \
+    "Unsupported preset option: unknown_feature"
+
+assert_rejected_preset \
+    "Duplicate preset options are rejected" \
+    "$(cat <<'PRESET'
+bluetooth=OFF
+dots=OFF
+dots=ON
+PRESET
+)" \
+    "Duplicate preset option 'dots'"
+
+assert_rejected_preset \
+    "Invalid preset syntax is rejected" \
+    "$(cat <<'PRESET'
+bluetooth=OFF
+dots=YES
+PRESET
+)" \
+    "Invalid preset syntax"
 
 # ------------------------------------------------------------
-# Selection validation boundary
+# Dotfiles preset acceptance
+# ------------------------------------------------------------
+
+cat > "${temporary_root}/presets/gaming.conf" <<'PRESET'
+dots=ON
+PRESET
+
+(
+    source "${ROOT_DIR}/install.sh"
+
+    log_message() {
+        :
+    }
+
+    initialize_option_state
+
+    load_preset default.conf >/dev/null ||
+        exit 1
+
+    # Use the actual repository preset path, not the temporary fixture.
+    if ! load_preset gaming.conf >/dev/null; then
+        exit 1
+    fi
+) || fail "The approved gaming preset failed to load."
+
+# Verify the registered dots option can be enabled by an approved preset.
+# Use a temporary repository copy to avoid changing tracked files.
+(
+    source "${temporary_root}/install.sh"
+
+    log_message() {
+        :
+    }
+
+    initialize_option_state
+
+    load_preset gaming.conf >/dev/null ||
+        exit 1
+
+    [[ "${option_state[dots]}" == ON ]]
+) || fail "A valid dots=ON preset was not accepted."
+
+pass "The registered dotfiles feature can be enabled by a preset."
+
+# ------------------------------------------------------------
+# Selection dependency validation
 # ------------------------------------------------------------
 
 initialize_option_state
 options=(dots)
 
-if validate_selected_options; then
-    fail "Unavailable features passed selection validation."
-fi
+validate_option_dependencies ||
+    fail "A valid dotfiles selection failed dependency validation."
 
-pass "Unavailable features cannot pass selection validation."
+pass "Dotfiles selection passes dependency validation."
 
 # ------------------------------------------------------------
-# Module execution boundary
+# Optional module dispatch
 # ------------------------------------------------------------
 
-# If execution is reached, fail immediately. No real module is run.
+dispatched_scripts=()
+
 execute_script() {
-    fail "An unavailable module reached execute_script()."
+    local script="${1:-}"
+
+    dispatched_scripts+=("$script")
+
+    # Do not execute the actual installation module.
+    return 0
 }
 
-if run_option_modules dots; then
-    fail "Unavailable dotfiles module entered execution."
-fi
+run_option_modules dots ||
+    fail "The registered dotfiles module could not be dispatched."
 
-pass "Unavailable modules cannot enter module execution."
+assert_equal \
+    "1" \
+    "${#dispatched_scripts[@]}" \
+    "Unexpected number of dotfiles module dispatches."
+
+assert_equal \
+    "dotfiles-main.sh" \
+    "${dispatched_scripts[0]}" \
+    "The dots option dispatched the wrong module."
+
+pass "Dotfiles selection dispatches dotfiles-main.sh without executing it."
 
 # ------------------------------------------------------------
-# Installation boundary
+# Installation option dispatch
 # ------------------------------------------------------------
 
-if install_selected_options; then
-    fail "Installer accepted an unavailable selected feature."
-fi
+dispatched_options=()
 
-pass "Optional-feature installation rejects unavailable selections."
+run_option_modules() {
+    local option="${1:-}"
+
+    dispatched_options+=("$option")
+    return 0
+}
+
+initialize_option_state
+options=(dots)
+
+install_selected_options ||
+    fail "Optional installation selection failed."
+
+assert_equal \
+    "1" \
+    "${#dispatched_options[@]}" \
+    "Unexpected number of selected options dispatched."
+
+assert_equal \
+    "dots" \
+    "${dispatched_options[0]}" \
+    "The installer dispatched an unexpected option."
+
+pass "Selected optional features are dispatched in registry order."
 
 # ------------------------------------------------------------
 # Completion
