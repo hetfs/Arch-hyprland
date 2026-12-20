@@ -1,22 +1,22 @@
-HETFS Arch-Hyprland — Engineering TODO
+# HETFS Arch-Hyprland — Engineering TODO
 
-Repository: ""hetfs/Arch-hyprland"" (https://github.com/hetfs/Arch-hyprland)
-Document: "docs/architecture/TODO.md"
+Repository: [hetfs/Arch-hyprland](https://github.com/hetfs/Arch-hyprland)
+Document: `docs/architecture/TODO.md`
 Status: Active engineering backlog
-Version: 2.0
+Version: 3.0
 Last reviewed: 2026-12-20
 
 ---
 
-1. Purpose
+## 1. Purpose
 
 This document tracks the engineering work required to bring HETFS Arch-Hyprland to production stability.
 
-It is the actionable implementation backlog for repository reliability, installer safety, configuration ownership, hardware support, automated testing, documentation, and release readiness.
+It is the actionable implementation backlog for repository reliability, installer safety, supply-chain security, configuration ownership, hardware support, automated testing, documentation, and release readiness.
 
 The TODO complements the engineering roadmap. It does not replace the repository's architecture documentation, implementation specifications, or release criteria.
 
-1.1 Completion policy
+### 1.1 Completion policy
 
 A task must not be marked complete merely because:
 
@@ -30,45 +30,47 @@ Completion requires evidence appropriate to the task.
 
 Use the following distinctions:
 
-Status| Meaning
-Not started| No implementation or investigation has begun.
-Under review| Existing implementation or design is being examined.
-Implemented| Changes have been made but verification is incomplete.
-Verified| Required checks have passed and evidence is available.
-Blocked| Work cannot proceed because of an identified dependency.
-Deferred| Work is intentionally postponed with a recorded reason.
+| Status | Meaning |
+|---|---|
+| Not started | No implementation or investigation has begun. |
+| Under review | Existing implementation or design is being examined. |
+| Implemented | Changes have been made but verification is incomplete. |
+| Verified | Required checks have passed and evidence is available. |
+| Blocked | Work cannot proceed because of an identified dependency. |
+| Deferred | Work is intentionally postponed with a recorded reason. |
 
-Only Verified tasks count as completed engineering work.
+Only **Verified** tasks count as completed engineering work.
 
 ---
 
-2. Architecture and ownership boundaries
+## 2. Architecture and ownership boundaries
 
 The repository must maintain clear ownership boundaries between system installation and external configuration repositories.
 
-2.1 Repository responsibilities
+### 2.1 Repository responsibilities
 
-Repository| Responsibility
-"hetfs/Arch-hyprland"| Arch Linux installation, system packages, hardware integration, services, dependencies, installer orchestration, and deployment integration.
-"hetfs/archdotfiles"| Arch-specific user dotfiles, configuration assets, templates, and chezmoi management.
-"hetfs/shell-config"| Shell configuration for Bash, Zsh, Fish, and related shell tooling.
-"hetfs/nvim-config"| Neovim configuration.
-"hetfs/wezterm-config"| WezTerm configuration.
+| Repository | Responsibility |
+|---|---|
+| `hetfs/Arch-hyprland` | Arch Linux installation, system packages, hardware integration, services, dependencies, installer orchestration, and deployment integration. |
+| `hetfs/archdotfiles` | Arch-specific user dotfiles, configuration assets, templates, and chezmoi management. |
+| `hetfs/shell-config` | Shell configuration for Bash, Zsh, Fish, and related shell tooling. |
+| `hetfs/nvim-config` | Neovim configuration. |
+| `hetfs/wezterm-config` | WezTerm configuration. |
 
-2.2 Ownership requirements
+### 2.2 Ownership requirements
 
-- [x] Establish "archdotfiles" as the source of truth for user-level Arch dotfiles.
+- [x] Establish `archdotfiles` as the source of truth for user-level Arch dotfiles.
 - [x] Establish Arch-Hyprland as the system installation and integration layer.
-- [x] Establish "shell-config" as the owner of shell configuration.
-- [x] Establish "nvim-config" as the owner of Neovim configuration.
-- [x] Establish "wezterm-config" as the owner of WezTerm configuration.
+- [x] Establish `shell-config` as the owner of shell configuration.
+- [x] Establish `nvim-config` as the owner of Neovim configuration.
+- [x] Establish `wezterm-config` as the owner of WezTerm configuration.
 - [ ] Audit every installer module for ownership violations.
 - [ ] Identify duplicated configuration assets.
 - [ ] Remove obsolete deployment paths only after confirming they are no longer required.
 - [ ] Ensure installation modules do not overwrite externally managed user configuration.
 - [ ] Document the ownership contract for future contributors.
 
-2.3 Configuration ownership rules
+### 2.3 Configuration ownership rules
 
 - Arch-Hyprland must not become another source of truth for user dotfiles.
 - External configuration repositories must be consumed through their documented deployment mechanisms.
@@ -79,33 +81,36 @@ Repository| Responsibility
 
 ---
 
-3. Priority overview
+## 3. Priority overview
 
 The following priorities determine the recommended engineering order.
 
-Priority| Workstream| Objective
-P0| Repository baseline| Establish a reliable, inspectable baseline.
-P1| Shared-library consistency| Eliminate stale imports and inconsistent helper usage.
-P1| Regression tests| Align tests with the current installer architecture.
-P1| Preset integrity| Verify all presets against the actual option registry.
-P1| Installer safety| Verify dry-run, failure handling, and user-data protection.
-P1| Dotfiles integration| Verify external configuration deployment and ownership boundaries.
-P2| CI foundation| Automate syntax, lint, and regression checks.
-P2| Hardware and service reliability| Verify hardware-specific installation paths.
-P2| Installation manifest| Design reliable installation-state tracking and removal.
-P2| Automated testing| Expand isolated tests for critical installer behavior.
-P2| Documentation| Align documentation with verified implementation.
-P3| Release readiness| Establish release gates and production acceptance criteria.
+| Priority | Workstream | Objective |
+|---|---|---|
+| P0 | Supply-chain security | Eliminate `curl \| bash`, pin external inputs, verify releases. |
+| P0 | Repository baseline | Establish a reliable, inspectable baseline. |
+| P0 | AUR build safety | Gate AUR packages behind `namcap` and pre-build scanners. |
+| P1 | Shared-library consistency | Eliminate stale imports and inconsistent helper usage. |
+| P1 | Regression tests | Align tests with the current installer architecture. |
+| P1 | Preset integrity | Verify all presets against the actual option registry. |
+| P1 | Installer safety | Verify dry-run, failure handling, and user-data protection. |
+| P1 | Dotfiles integration | Verify external configuration deployment and ownership boundaries. |
+| P2 | CI foundation | Automate syntax, lint, and regression checks. |
+| P2 | Hardware and service reliability | Verify hardware-specific installation paths. |
+| P2 | Installation manifest | Design reliable installation-state tracking and removal. |
+| P2 | Automated testing | Expand isolated tests for critical installer behavior. |
+| P2 | Documentation | Align documentation with verified implementation. |
+| P3 | Release readiness | Establish release gates and production acceptance criteria. |
 
 ---
 
-4. M0 — Repository baseline
+## 4. M0 — Repository baseline
 
 Objective: Establish the current repository state and identify implementation gaps before making further changes.
 
-Tasks
+### Tasks
 
-- [ ] Record the current "main" commit SHA.
+- [ ] Record the current `main` commit SHA.
 - [ ] Record the baseline date.
 - [ ] Review the complete repository tree.
 - [ ] Inventory all installer entry points.
@@ -114,12 +119,13 @@ Tasks
 - [ ] Inventory configuration assets.
 - [ ] Inventory tests and test fixtures.
 - [ ] Inventory documentation.
+- [ ] Inventory every external input the installer consumes (scripts, dotfiles repo, AUR package list) — see M0.5.
 - [ ] Identify generated files accidentally tracked by Git.
 - [ ] Identify obsolete scripts and duplicate implementations.
 - [ ] Identify stale documentation references.
 - [ ] Create an engineering findings register.
 
-Required findings
+### Required findings
 
 The findings register must include:
 
@@ -131,25 +137,74 @@ The findings register must include:
 - Verification method.
 - Current status.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] The baseline references an actual repository commit.
 - [ ] Every installer module is accounted for.
 - [ ] Every preset is accounted for.
+- [ ] Every external input is inventoried (cross-references M0.5).
 - [ ] Known architectural inconsistencies are documented.
 - [ ] Existing functionality is distinguished from proposed functionality.
 
 ---
 
-5. M1 — CI foundation
+## 5. M0.5 — Supply-chain security baseline (P0)
 
-Objective: Establish automated repository validation.
+Objective: Move trust from runtime to build/review time. The installer must never depend on the assumption that "nothing was poisoned at the moment of execution." These items are prerequisites for M1, M5, and M6.
 
-Tasks
+### 5.1 Bootstrap verification
+
+- [ ] Replace the `bash <(curl -fsSL ...)` bootstrap with download-then-verify.
+- [ ] Download the script to a temp file with `curl -fsSL --proto '=https' --tlsv1.2`.
+- [ ] Verify against a SHA256 pinned in the repository or release notes.
+- [ ] Support GPG verification when upstream signs releases (preferred over hashes).
+- [ ] Execute only after verification passes.
+- [ ] Update the README quick-start to use the verified bootstrap.
+- [ ] Remove the `curl | bash` one-liner from all docs entirely.
+- [ ] Ensure the bootstrap fails closed when the hash mismatches.
+
+Reference implementation:
+
+    EXPECTED_SHA256="<hash from an independent channel>"
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$TMP/auto-install.sh" "$SCRIPT_URL"
+    echo "${EXPECTED_SHA256}  ${TMP}/auto-install.sh" | sha256sum -c -
+    bash "$TMP/auto-install.sh" "$@"
+
+### 5.2 External input pinning
+
+- [ ] Pin the `auto-install.sh` URL to a reviewed commit hash (not `main`).
+- [ ] Every `git clone` in the installer uses `--branch <TAG>` or clones then immediately `checkout <COMMIT>`.
+- [ ] Pin the `archdotfiles` source to `<PINNED_DOTFILES_COMMIT>`.
+- [ ] Add a `--ref <commit>` flag (default = last known-safe commit) to the installer.
+- [ ] Print every external input (script commit, dotfiles commit, AUR package list) in `--dry-run` output so users can see exactly what they are trusting.
+- [ ] Ensure no script contains `raw.githubusercontent.com/.../main/`.
+- [ ] Ensure no `git clone` lacks `--branch` or a follow-up `checkout <hash>`.
+
+### 5.3 Trust model documentation
+
+- [ ] Add `SECURITY.md` documenting the trust model (what the installer trusts and why).
+- [ ] Document how to verify releases (hash / GPG).
+- [ ] Document how to fork and pin to a self-reviewed commit.
+- [ ] State the known limits of the uninstaller (partial, non-transactional).
+
+### Acceptance criteria
+
+- [ ] `grep -rn 'curl.*|\s*bash' .` returns no hits in any installer or doc.
+- [ ] The documented bootstrap fails closed on hash mismatch.
+- [ ] A fresh `--dry-run` prints a complete, auditable list of external inputs.
+- [ ] `SECURITY.md` exists and covers the trust model, verification, and pinning guidance.
+
+---
+
+## 6. M1 — CI foundation
+
+Objective: Establish automated repository validation, including regression prevention for the M0.5 security controls.
+
+### Tasks
 
 - [ ] Create a GitHub Actions workflow.
 - [ ] Run Bash syntax checks on tracked shell scripts.
-- [ ] Integrate ShellCheck.
+- [ ] Integrate ShellCheck (`--severity=warning` on all `*.sh`).
 - [ ] Run preset validation tests.
 - [ ] Run installer regression tests.
 - [ ] Validate executable permissions where required.
@@ -158,7 +213,14 @@ Tasks
 - [ ] Validate workflow behavior on pull requests.
 - [ ] Validate workflow behavior on pushes to the primary branch.
 
-CI requirements
+### CI security regression gates (from M0.5)
+
+- [ ] Ban `curl | bash` patterns in CI: `grep` installer scripts for `curl.*\|\s*(bash|sh)` and `bash\s*<\s*\(\s*curl`, fail on match.
+- [ ] Ban bare `main` references in CI: fail on `raw.githubusercontent.com/.../main/`, and on `git clone` without `--branch` or `checkout <hash>`.
+- [ ] `namcap` gate on the declared AUR package list: fail on any `E:`-level output.
+- [ ] Ensure CI fails if `SECURITY.md` or its key sections are removed.
+
+### CI requirements
 
 - CI must not execute the installer against the runner's host system.
 - Tests must use isolated fixtures or controlled mocks.
@@ -167,27 +229,28 @@ CI requirements
 - CI failures must identify the affected file or test.
 - Optional dependencies must not cause unrelated tests to fail.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] Workflow executes successfully on GitHub Actions.
 - [ ] Syntax errors fail CI.
 - [ ] ShellCheck errors fail CI according to the agreed policy.
 - [ ] Regression failures fail CI.
+- [ ] `curl | bash`, bare `main`, and `namcap E:` findings fail CI.
 - [ ] CI does not perform real system installation.
 - [ ] CI results are available on pull requests.
 
 ---
 
-6. M2 — Preset integrity
+## 7. M2 — Preset integrity
 
 Objective: Ensure preset files accurately represent supported installer options.
 
-Tasks
+### Tasks
 
-- [ ] Audit "default.conf".
-- [ ] Audit "minimal.conf".
-- [ ] Audit "gaming.conf".
-- [ ] Compare preset keys against "OPTION_KEYS".
+- [ ] Audit `default.conf`.
+- [ ] Audit `minimal.conf`.
+- [ ] Audit `gaming.conf`.
+- [ ] Compare preset keys against `OPTION_KEYS`.
 - [ ] Verify every preset assignment uses an approved option.
 - [ ] Verify Boolean values are valid.
 - [ ] Reject duplicate keys.
@@ -199,19 +262,19 @@ Tasks
 - [ ] Verify only approved preset files can be loaded.
 - [ ] Verify all presets work with the current option registry.
 
-Dotfiles preset requirements
+### Dotfiles preset requirements
 
-The optional "dots" feature is registered in the installer.
+The optional `dots` feature is registered in the installer.
 
-- [ ] Verify "dots" is accepted by preset validation.
-- [ ] Verify "dots" is available through the option registry.
+- [ ] Verify `dots` is accepted by preset validation.
+- [ ] Verify `dots` is available through the option registry.
 - [ ] Verify presets explicitly select the intended dotfiles behavior.
 - [ ] Verify the default preset does not enable dotfiles unexpectedly.
 - [ ] Verify the minimal preset does not enable dotfiles unless intentionally specified.
 - [ ] Verify the gaming preset reflects its documented behavior.
 - [ ] Ensure documentation describes the actual preset values.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] All approved presets load successfully.
 - [ ] Invalid presets are rejected.
@@ -222,23 +285,19 @@ Acceptance criteria
 
 ---
 
-7. M3 — Static shell audit
+## 8. M3 — Static shell audit
 
 Objective: Standardize shell scripts and eliminate implementation inconsistencies.
 
-7.1 Shared-library consistency
+### 8.1 Shared-library consistency
 
-The canonical shared library is:
-
-"install-scripts/Global_functions.sh"
-
-Tasks:
+The canonical shared library is `install-scripts/Global_functions.sh`.
 
 - [ ] Audit every script that imports shared functions.
-- [ ] Replace stale references to nonexistent "00-functions.sh".
-- [ ] Verify "yay.sh" imports the canonical shared library.
-- [ ] Verify "zsh.sh" imports the canonical shared library.
-- [ ] Verify "zsh_pokemon.sh" imports the canonical shared library.
+- [ ] Replace stale references to nonexistent `00-functions.sh`.
+- [ ] Verify `yay.sh` imports the canonical shared library.
+- [ ] Verify `zsh.sh` imports the canonical shared library.
+- [ ] Verify `zsh_pokemon.sh` imports the canonical shared library.
 - [ ] Search the entire repository for stale library references.
 - [ ] Standardize import-path resolution.
 - [ ] Ensure modules resolve shared files relative to their own location.
@@ -247,14 +306,14 @@ Tasks:
 - [ ] Standardize error handling and return codes.
 - [ ] Review ShellCheck suppressions and directives.
 
-7.2 Installer entry points
+### 8.2 Installer entry points
 
 Review:
 
-- [ ] "install.sh"
-- [ ] "auto-install.sh"
-- [ ] "uninstall.sh"
-- [ ] "install-scripts/Global_functions.sh"
+- [ ] `install.sh`
+- [ ] `auto-install.sh`
+- [ ] `uninstall.sh`
+- [ ] `install-scripts/Global_functions.sh`
 
 Verify:
 
@@ -270,9 +329,9 @@ Verify:
 - [ ] Scripts do not assume an interactive shell unless required.
 - [ ] Source-safe behavior is preserved where intended.
 
-7.3 Installation modules
+### 8.3 Installation modules
 
-- [ ] Audit all scripts in "install-scripts/".
+- [ ] Audit all scripts in `install-scripts/`.
 - [ ] Verify module imports.
 - [ ] Verify package names.
 - [ ] Verify package-manager usage.
@@ -284,7 +343,7 @@ Verify:
 - [ ] Verify logging consistency.
 - [ ] Verify no module silently ignores critical failures.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] No stale shared-library references remain.
 - [ ] All imports resolve correctly.
@@ -295,15 +354,15 @@ Acceptance criteria
 
 ---
 
-8. M4 — Preset and module integrity
+## 9. M4 — Preset and module integrity
 
 Objective: Ensure the installer registry, preset definitions, and module implementations remain consistent.
 
-Tasks
+### Tasks
 
-- [ ] Audit "OPTION_KEYS".
-- [ ] Audit "OPTION_SCRIPTS".
-- [ ] Audit "OPTION_LABEL".
+- [ ] Audit `OPTION_KEYS`.
+- [ ] Audit `OPTION_SCRIPTS`.
+- [ ] Audit `OPTION_LABEL`.
 - [ ] Verify every registered module exists.
 - [ ] Verify every module has a documented responsibility.
 - [ ] Verify every module's dependencies are declared or validated.
@@ -315,9 +374,9 @@ Tasks
 - [ ] Verify preset values map to registered options.
 - [ ] Verify module selection cannot bypass validation.
 
-Dotfiles integration
+### Dotfiles integration
 
-- [ ] Verify "dots" maps to "dotfiles-main.sh".
+- [ ] Verify `dots` maps to `dotfiles-main.sh`.
 - [ ] Verify the module is optional.
 - [ ] Verify it is disabled by default.
 - [ ] Verify it is excluded from unsupported dry-run execution.
@@ -325,7 +384,7 @@ Dotfiles integration
 - [ ] Verify module failures propagate to the installer result.
 - [ ] Verify Fastfetch fallback behavior respects dotfiles ownership.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] Registry and module files are consistent.
 - [ ] All presets use supported options.
@@ -335,11 +394,11 @@ Acceptance criteria
 
 ---
 
-9. M5 — Installer safety and reliability
+## 10. M5 — Installer safety and reliability
 
-Objective: Prevent unintended system changes and protect existing user configuration.
+Objective: Prevent unintended system changes, protect existing user configuration, and gate AUR builds behind explicit verification.
 
-9.1 Dry-run safety
+### 10.1 Dry-run safety
 
 - [ ] Audit the current dry-run implementation.
 - [ ] Verify which modules genuinely support dry-run.
@@ -354,7 +413,7 @@ Objective: Prevent unintended system changes and protect existing user configura
 
 Dry-run must not be treated as a generic wrapper around real installation commands. Each supported module must explicitly implement and validate its dry-run behavior.
 
-9.2 Installation reliability
+### 10.2 Installation reliability
 
 - [ ] Review package installation error handling.
 - [ ] Review AUR helper availability checks.
@@ -368,10 +427,10 @@ Dry-run must not be treated as a generic wrapper around real installation comman
 - [ ] Verify installation logs contain useful failure context.
 - [ ] Verify critical failures are not reported as successful installations.
 
-9.3 User configuration protection
+### 10.3 User configuration protection
 
-- [ ] Identify every module that writes to "$HOME".
-- [ ] Identify every module that writes to "/etc".
+- [ ] Identify every module that writes to `$HOME`.
+- [ ] Identify every module that writes to `/etc`.
 - [ ] Identify every module that changes shell configuration.
 - [ ] Identify every module that changes default applications.
 - [ ] Identify every module that changes the default shell.
@@ -381,7 +440,23 @@ Dry-run must not be treated as a generic wrapper around real installation comman
 - [ ] Verify destructive operations require explicit intent.
 - [ ] Verify configuration removal has an appropriate recovery strategy.
 
-Acceptance criteria
+### 10.4 AUR build safety (cross-references M0.5)
+
+- [ ] For each declared AUR package, download the PKGBUILD only (`yay -G` / `paru -G`).
+- [ ] Run `namcap` on the PKGBUILD before any build.
+- [ ] Abort the install on any `E:`-level finding.
+- [ ] Save the `namcap` report to the run log for later inspection.
+- [ ] At startup, detect whether a `PreBuildCommand` (paru) / `AURPreInstall` (yay) scanner hook is configured.
+- [ ] If missing, refuse to continue and print the exact setup command (e.g. `trustsight hook paru`). Do **not** auto-write the user's config.
+- [ ] Document the hook's coverage boundary: `makepkg` still runs `source=` downloads, VCS checkouts, and `pkgver()` after the scan.
+- [ ] Recommend a scanner in the README (e.g. `aur-scanner`, `trustsight-gate`).
+
+Reference implementation:
+
+    namcap "$TMP_AUR/$pkg/PKGBUILD" | tee "$TMP_AUR/$pkg.namcap"
+    namcap "$TMP_AUR/$pkg/PKGBUILD" | grep -q '^E:' && { echo "Aborting: $pkg" >&2; exit 1; }
+
+### Acceptance criteria
 
 - [ ] Dry-run behavior is explicit and verified per module.
 - [ ] Unsupported modules cannot execute during dry-run.
@@ -389,24 +464,27 @@ Acceptance criteria
 - [ ] Existing user configuration is protected.
 - [ ] Installation behavior is repeatable.
 - [ ] Cleanup is reliable after success and failure.
+- [ ] A known-bad PKGBUILD (missing checksum) halts the install with a clear error.
+- [ ] A clean package proceeds.
+- [ ] Installer on a fresh system exits with a clear, copy-pasteable remediation command when the scanner hook is missing.
 
 ---
 
-10. M6 — Dotfiles integration
+## 11. M6 — Dotfiles integration
 
 Objective: Make Arch-Hyprland a safe integration layer for the canonical external dotfiles repository.
 
-10.1 Ownership and deployment
+### 11.1 Ownership and deployment
 
-- [x] Establish "hetfs/archdotfiles" as the canonical Arch dotfiles repository.
-- [x] Register the optional "dots" installer feature.
+- [x] Establish `hetfs/archdotfiles` as the canonical Arch dotfiles repository.
+- [x] Register the optional `dots` installer feature.
 - [x] Implement the dotfiles integration module.
 - [x] Use chezmoi as the deployment mechanism.
 - [x] Verify the expected Git origin.
-- [x] Display proposed changes with "chezmoi diff".
-- [x] Avoid automatic "chezmoi apply".
+- [x] Display proposed changes with `chezmoi diff`.
+- [x] Avoid automatic `chezmoi apply`.
 
-10.2 Remaining verification
+### 11.2 Remaining verification
 
 - [ ] Verify fresh chezmoi initialization.
 - [ ] Verify reuse of an existing valid source repository.
@@ -419,20 +497,32 @@ Objective: Make Arch-Hyprland a safe integration layer for the canonical externa
 - [ ] Verify network failure handling.
 - [ ] Verify interrupted initialization behavior.
 - [ ] Verify diff failures propagate.
-- [ ] Verify the module never runs "chezmoi apply" automatically.
+- [ ] Verify the module never runs `chezmoi apply` automatically.
 - [ ] Verify the module never replaces an existing conflicting source.
 - [ ] Verify dry-run does not initialize or modify the source repository.
 - [ ] Verify failure does not trigger bundled configuration fallback.
 
-10.3 Deployment workflow documentation
+### 11.3 Security controls (cross-references M0.5)
+
+- [ ] Every automated `chezmoi diff` call passes `--exclude encrypted` so encrypted targets are never printed in plaintext to terminals or logs.
+- [ ] Confirm `chezmoi status` still reports drift on encrypted files (visibility must not be lost).
+- [ ] Document why encrypted targets are excluded from diffs.
+- [ ] Write the diff to a temp file, print it, and require `yes` before applying.
+- [ ] Abort cleanly if the user does not confirm.
+- [ ] Keep `--force` on `apply` only to avoid divergence blocking automation; confirmation remains mandatory.
+- [ ] If the dotfiles repo publishes checksums or signed tags, verify before `chezmoi init`.
+- [ ] Keep verification code **outside** the dotfiles repo.
+- [ ] Pin to `<PINNED_DOTFILES_COMMIT>` (see M0.5 §5.2).
+
+### 11.4 Deployment workflow documentation
 
 Document the intended user-controlled workflow:
 
-1. Enable the optional "dots" feature.
+1. Enable the optional `dots` feature.
 2. Allow the installer to verify required dependencies.
-3. Initialize or reuse the approved "archdotfiles" source.
+3. Initialize or reuse the approved `archdotfiles` source.
 4. Verify the source repository and origin.
-5. Inspect proposed changes with "chezmoi diff".
+5. Inspect proposed changes with `chezmoi diff`.
 6. Review the changes.
 7. Apply configuration explicitly using chezmoi.
 8. Verify the deployed configuration.
@@ -442,40 +532,44 @@ The installer must not silently apply changes.
 
 For updates, document the controlled sequence:
 
-chezmoi doctor
-chezmoi source-path
-chezmoi git -- pull
-chezmoi diff
-chezmoi apply
+    chezmoi doctor
+    chezmoi source-path
+    chezmoi git -- pull
+    chezmoi diff
+    chezmoi apply
 
 Users must review the proposed changes before applying them.
 
-10.4 Configuration fallback
+### 11.5 Configuration fallback
 
 - [x] Establish the ownership rule for Fastfetch fallback configuration.
-- [ ] Verify fallback deployment when "dots" is disabled.
+- [ ] Verify fallback deployment when `dots` is disabled.
 - [ ] Verify fallback does not overwrite existing Fastfetch configuration.
-- [ ] Verify external deployment owns Fastfetch when "dots" is enabled.
+- [ ] Verify external deployment owns Fastfetch when `dots` is enabled.
 - [ ] Verify external deployment failure does not trigger fallback deployment.
 - [ ] Verify unrelated bundled assets are not treated as external dotfiles.
 
-Acceptance criteria
+### Acceptance criteria
 
 - [ ] Dotfiles deployment remains optional.
-- [ ] "archdotfiles" remains the sole source of truth for its configuration.
+- [ ] `archdotfiles` remains the sole source of truth for its configuration.
 - [ ] Existing user configuration is not silently overwritten.
 - [ ] External source validation is reliable.
 - [ ] No automatic apply occurs.
 - [ ] Deployment failures are reported accurately.
 - [ ] Fallback behavior respects ownership boundaries.
+- [ ] Encrypted targets never appear in plaintext in diff output.
+- [ ] A repo containing an `encrypted_*` file produces no plaintext secret in the diff output.
+- [ ] Non-interactive run without confirmation aborts with a non-zero exit code and applies nothing.
+- [ ] Tampered dotfiles are rejected before any `chezmoi` action runs.
 
 ---
 
-11. M7 — Hardware and service reliability
+## 12. M7 — Hardware and service reliability
 
 Objective: Verify hardware-specific installation and system service configuration.
 
-11.1 NVIDIA and Nouveau
+### 12.1 NVIDIA and Nouveau
 
 - [ ] Review NVIDIA hardware detection.
 - [ ] Review NVIDIA package selection.
@@ -487,7 +581,7 @@ Objective: Verify hardware-specific installation and system service configuratio
 - [ ] Document recovery procedures.
 - [ ] Test on supported NVIDIA hardware.
 
-11.2 SDDM
+### 12.2 SDDM
 
 - [ ] Review SDDM installation.
 - [ ] Review SDDM service activation.
@@ -499,10 +593,10 @@ Objective: Verify hardware-specific installation and system service configuratio
 - [ ] Verify rollback or recovery guidance.
 - [ ] Test graphical login on a supported system.
 
-11.3 ASUS ROG
+### 12.3 ASUS ROG
 
 - [ ] Review ASUS hardware detection.
-- [ ] Review "asusctl" installation.
+- [ ] Review `asusctl` installation.
 - [ ] Review ROG Control Center installation.
 - [ ] Review required services.
 - [ ] Review package availability.
@@ -510,7 +604,7 @@ Objective: Verify hardware-specific installation and system service configuratio
 - [ ] Verify optional installation failures are reported.
 - [ ] Test on supported ASUS ROG hardware.
 
-11.4 System services
+### 12.4 System services
 
 - [ ] Audit every service enabled by installer modules.
 - [ ] Verify service package dependencies.
@@ -521,7 +615,7 @@ Objective: Verify hardware-specific installation and system service configuratio
 - [ ] Verify failure handling.
 - [ ] Verify service state after installation.
 
-11.5 Terminal and desktop integration
+### 12.5 Terminal and desktop integration
 
 The active terminal direction is WezTerm.
 
@@ -531,454 +625,36 @@ The active terminal direction is WezTerm.
 - [ ] Verify WezTerm integration is consistent with the external configuration architecture.
 - [ ] Verify no duplicate WezTerm configuration is maintained in Arch-Hyprland.
 - [ ] Review desktop application defaults.
-- [ ] Review file-manager integration.
-- [ ] Review GTK and desktop environment configuration ownership.
+- [ ] Review file-manager defaults.
+- [ ] Review application associations.
+- [ ] Document expected default applications.
 
-Legacy assets must be reviewed before removal. Their presence alone does not justify deletion.
+### Acceptance criteria
 
-Acceptance criteria
-
-- [ ] Hardware detection is reliable.
-- [ ] Unsupported hardware is handled safely.
-- [ ] Driver conflicts are prevented.
-- [ ] Services are enabled only when appropriate.
-- [ ] Graphical login works on supported systems.
-- [ ] WezTerm is the documented active terminal direction.
+- [ ] Hardware-specific paths are tested on supported hardware.
+- [ ] Service activation is intentional and documented.
+- [ ] No unintended terminal assumptions remain.
+- [ ] Desktop defaults match the documented architecture.
 
 ---
 
-12. M8 — Installation manifest and uninstaller
+## 13. Suggested execution order
 
-Objective: Establish reliable installation-state tracking and safe removal.
-
-12.1 Installation manifest
-
-- [ ] Define the manifest purpose.
-- [ ] Define the manifest schema.
-- [ ] Define the manifest location.
-- [ ] Define schema versioning.
-- [ ] Record installer version.
-- [ ] Record installation timestamp.
-- [ ] Record selected preset.
-- [ ] Record selected modules.
-- [ ] Record packages installed by the installer.
-- [ ] Record managed system configuration.
-- [ ] Record deployment metadata where appropriate.
-- [ ] Define manifest update behavior.
-- [ ] Define manifest validation.
-- [ ] Define behavior when the manifest is missing or corrupted.
-
-12.2 Uninstaller
-
-- [ ] Audit "uninstall.sh".
-- [ ] Verify package removal allowlists.
-- [ ] Verify configuration removal allowlists.
-- [ ] Verify user-owned files are protected.
-- [ ] Verify external dotfiles are not removed.
-- [ ] Verify shared dependencies are not removed indiscriminately.
-- [ ] Verify removal confirmation.
-- [ ] Verify backup and recovery behavior.
-- [ ] Verify partial installation handling.
-- [ ] Verify missing manifest handling.
-- [ ] Verify corrupted manifest handling.
-- [ ] Verify repeated uninstallation.
-- [ ] Verify removal failures are reported accurately.
-
-Acceptance criteria
-
-- [ ] Manifest schema is documented and versioned.
-- [ ] Installation state is recorded reliably.
-- [ ] Uninstaller acts only on explicitly owned resources.
-- [ ] User configuration is protected.
-- [ ] External repository configuration is not removed.
-- [ ] Uninstallation is safe when installation is incomplete.
+1. **M0.5** (Supply-chain security baseline) — lowest effort, eliminates the highest-severity exposure, and unblocks all other controls.
+2. **M0** (Repository baseline) — inventory what exists before modifying it.
+3. **M1** (CI foundation) — lock the M0.5 gains in with regression gates.
+4. **M3** (Static shell audit) — prerequisite for reliable M4 and M5 work.
+5. **M2 / M4** (Preset and module integrity) — verify the registry and preset contract.
+6. **M5** (Installer safety) — dry-run, reliability, AUR build safety.
+7. **M6** (Dotfiles integration) — ownership, security controls, deployment workflow.
+8. **M7** (Hardware and service reliability) — requires hardware access and longer test cycles.
+9. **P2/P3 items** — release readiness once the above are Verified.
 
 ---
 
-13. M9 — Automated testing
-
-Objective: Build a test suite that validates critical behavior without modifying the host system.
-
-13.1 Existing test remediation
-
-- [ ] Review "tests/test-preset-validation.sh".
-- [ ] Remove obsolete expectations that "dots" is unavailable.
-- [ ] Remove references to nonexistent functions.
-- [ ] Align test assertions with the current option registry.
-- [ ] Verify approved preset loading.
-- [ ] Verify invalid preset rejection.
-- [ ] Verify duplicate-key rejection.
-- [ ] Verify unsupported-option rejection.
-- [ ] Verify atomic preset loading.
-- [ ] Verify temporary fixtures are cleaned up.
-- [ ] Verify cleanup traps work when scripts are sourced.
-- [ ] Avoid redundant tests for behavior already covered.
-
-13.2 Shared-library tests
-
-- [ ] Test canonical library imports.
-- [ ] Test module-relative path resolution.
-- [ ] Test missing library behavior.
-- [ ] Test helper return codes.
-- [ ] Test invalid package names.
-- [ ] Test package installation failure handling.
-- [ ] Test AUR helper selection.
-
-13.3 Installer tests
-
-- [ ] Test argument validation.
-- [ ] Test source-safe behavior.
-- [ ] Test preset selection.
-- [ ] Test option dependencies.
-- [ ] Test option conflicts.
-- [ ] Test module registration.
-- [ ] Test missing module handling.
-- [ ] Test module failure propagation.
-- [ ] Test logging behavior.
-- [ ] Test dry-run behavior.
-- [ ] Test Fastfetch fallback behavior.
-
-13.4 Dotfiles tests
-
-- [ ] Test fresh initialization.
-- [ ] Test existing valid source.
-- [ ] Test incorrect Git origin.
-- [ ] Test invalid source directory.
-- [ ] Test missing dependencies.
-- [ ] Test network failures.
-- [ ] Test chezmoi diff failures.
-- [ ] Test that automatic apply never occurs.
-- [ ] Test that failed external deployment does not trigger fallback.
-- [ ] Test that dry-run does not initialize or modify the source.
-
-13.5 Uninstaller tests
-
-- [ ] Test manifest validation.
-- [ ] Test missing manifest.
-- [ ] Test corrupted manifest.
-- [ ] Test package allowlist enforcement.
-- [ ] Test configuration ownership checks.
-- [ ] Test external dotfiles protection.
-- [ ] Test partial installation cleanup.
-
-Test isolation requirements
-
-- Tests must not modify the real host.
-- Tests must not install packages.
-- Tests must not modify the real home directory.
-- Tests must not initialize real external repositories.
-- External commands must be mocked where appropriate.
-- Temporary directories must be isolated.
-- Cleanup must run after success and failure.
-- Tests must produce meaningful failure messages.
-
-Acceptance criteria
-
-- [ ] Critical installer paths have regression coverage.
-- [ ] Tests run without root privileges unless explicitly required by a controlled integration environment.
-- [ ] Tests do not modify the host system.
-- [ ] CI executes the test suite.
-- [ ] Test results are reproducible.
-
----
-
-14. M10 — Documentation
-
-Objective: Make repository documentation accurate, discoverable, and consistent with the implementation.
-
-14.1 Documentation audit
-
-- [ ] Review "README.md".
-- [ ] Review installation instructions.
-- [ ] Review preset documentation.
-- [ ] Review architecture documentation.
-- [ ] Review module documentation.
-- [ ] Review hardware documentation.
-- [ ] Review troubleshooting instructions.
-- [ ] Review uninstallation documentation.
-- [ ] Review contribution guidance.
-- [ ] Review all internal documentation links.
-- [ ] Remove claims that contradict current implementation.
-- [ ] Remove references to unavailable features that now exist.
-- [ ] Identify undocumented implementation behavior.
-
-14.2 Architecture documentation
-
-- [ ] Document installer entry points.
-- [ ] Document module registration and execution.
-- [ ] Document preset loading and validation.
-- [ ] Document shared-library responsibilities.
-- [ ] Document dry-run limitations.
-- [ ] Document configuration ownership boundaries.
-- [ ] Document optional dotfiles integration.
-- [ ] Document chezmoi deployment behavior.
-- [ ] Document Fastfetch fallback behavior.
-- [ ] Document terminal direction.
-- [ ] Document installation manifest design.
-- [ ] Document uninstaller ownership rules.
-
-14.3 Documentation quality
-
-- [ ] Use consistent terminology.
-- [ ] Use semantic Markdown headings.
-- [ ] Keep code examples executable.
-- [ ] Verify commands against the current implementation.
-- [ ] Verify links.
-- [ ] Avoid undocumented assumptions.
-- [ ] Keep architecture decisions separate from implementation status.
-- [ ] Ensure documentation does not claim unverified functionality.
-
-Acceptance criteria
-
-- [ ] Documentation reflects the current repository.
-- [ ] Installation instructions are reproducible.
-- [ ] Ownership boundaries are explicit.
-- [ ] Known limitations are documented.
-- [ ] Internal links are valid.
-- [ ] Documentation checks pass.
-
----
-
-15. M11 — Release readiness
-
-Objective: Establish measurable criteria for production releases.
-
-Tasks
-
-- [ ] Define release versioning.
-- [ ] Define release notes format.
-- [ ] Define supported Arch Linux baseline.
-- [ ] Define supported Bash version.
-- [ ] Define supported hardware.
-- [ ] Define supported installation paths.
-- [ ] Define known limitations.
-- [ ] Verify all presets.
-- [ ] Verify all registered modules.
-- [ ] Verify installer and uninstaller behavior.
-- [ ] Verify CI.
-- [ ] Verify regression tests.
-- [ ] Verify documentation.
-- [ ] Review security-sensitive operations.
-- [ ] Review privilege escalation.
-- [ ] Review user-data protection.
-- [ ] Review recovery procedures.
-- [ ] Perform a clean installation test.
-- [ ] Perform an upgrade or repeat-installation test.
-- [ ] Perform a controlled uninstallation test.
-- [ ] Publish release notes.
-
-Release acceptance criteria
-
-A production release must satisfy all of the following:
-
-- [ ] No unresolved critical or high-severity installer defects.
-- [ ] No known destructive configuration overwrite behavior.
-- [ ] All supported presets pass validation.
-- [ ] All registered modules have verified execution behavior.
-- [ ] Critical paths have automated regression coverage.
-- [ ] CI passes.
-- [ ] Documentation matches the implementation.
-- [ ] Installation and recovery procedures are documented.
-- [ ] Release limitations are disclosed.
-
----
-
-16. Cross-cutting engineering requirements
-
-These requirements apply to every milestone.
-
-16.1 Security
-
-- [ ] Validate external input.
-- [ ] Avoid evaluating preset data as shell code.
-- [ ] Validate package names before passing them to package managers.
-- [ ] Quote variable expansions.
-- [ ] Avoid unsafe temporary-file creation.
-- [ ] Validate external repository origins.
-- [ ] Avoid executing unverified downloaded content.
-- [ ] Keep privilege escalation explicit.
-- [ ] Avoid unnecessary root execution.
-- [ ] Protect user-owned configuration.
-- [ ] Avoid leaking secrets into logs.
-
-16.2 Reliability
-
-- [ ] Make installation operations idempotent where practical.
-- [ ] Propagate critical failures.
-- [ ] Use reliable cleanup handlers.
-- [ ] Avoid partial configuration writes.
-- [ ] Validate configuration before activation.
-- [ ] Report incomplete installations accurately.
-- [ ] Handle missing dependencies explicitly.
-- [ ] Handle interrupted operations safely.
-
-16.3 Maintainability
-
-- [ ] Keep shared functionality in the canonical shared library.
-- [ ] Avoid duplicate implementations.
-- [ ] Keep modules focused on one responsibility.
-- [ ] Use consistent naming.
-- [ ] Document public functions.
-- [ ] Keep option registration centralized.
-- [ ] Keep presets declarative.
-- [ ] Avoid unnecessary abstractions.
-- [ ] Preserve backward compatibility where required.
-
-16.4 Compatibility
-
-- [ ] Verify Bash 4.4+ compatibility.
-- [ ] Verify Arch Linux package availability.
-- [ ] Verify systemd service behavior.
-- [ ] Verify supported hardware paths.
-- [ ] Verify non-interactive execution where intended.
-- [ ] Verify behavior with missing optional dependencies.
-- [ ] Verify behavior with existing user configuration.
-
-16.5 User control
-
-- [ ] Keep optional features disabled unless selected.
-- [ ] Do not silently apply external dotfiles.
-- [ ] Do not silently overwrite user configuration.
-- [ ] Explain system-level changes.
-- [ ] Provide meaningful failure messages.
-- [ ] Make destructive operations explicit.
-- [ ] Preserve external repository ownership.
-
----
-
-17. Known risks and constraints
-
-The following risks require continued attention.
-
-Risk| Impact| Required response
-Stale shared-library imports| Modules fail at runtime.| Standardize imports and test resolution.
-Outdated regression tests| Valid installer behavior is rejected or regressions go undetected.| Align tests with current implementation.
-Preset and registry drift| Unsupported or missing options cause installation failures.| Validate presets against the option registry.
-Incomplete dry-run coverage| A dry-run may perform real changes.| Restrict execution to verified dry-run modules.
-External dotfiles conflicts| Existing user configuration may be affected.| Validate sources and require explicit application.
-Incorrect fallback behavior| Bundled configuration may compete with external ownership.| Enforce fallback ownership rules.
-Unverified hardware paths| Drivers or services may fail on target systems.| Test supported hardware configurations.
-Missing installation state| Uninstallation may remove resources incorrectly.| Define and validate the manifest.
-Documentation drift| Users follow incorrect installation instructions.| Tie documentation updates to implementation changes.
-Insufficient CI coverage| Regressions reach the primary branch.| Add automated validation and regression tests.
-
-Explicit constraints
-
-- Arch-Hyprland does not maintain user-level dotfiles.
-- "archdotfiles" remains the canonical Arch dotfiles source.
-- "shell-config" remains the canonical shell configuration source.
-- "nvim-config" remains the canonical Neovim configuration source.
-- "wezterm-config" remains the canonical WezTerm configuration source.
-- Dotfiles deployment remains optional.
-- Dotfiles application requires explicit user action.
-- WezTerm is the active terminal direction.
-- Legacy assets must be reviewed before removal.
-- No production-readiness claim may be based on unexecuted tests.
-
----
-
-18. Engineering workflow
-
-Work must proceed in controlled, reviewable milestones.
-
-Required workflow
-
-1. Explore the current repository implementation.
-2. Identify the exact file or component requiring attention.
-3. Review dependencies and ownership boundaries.
-4. Record the observed defects.
-5. Define the intended behavior.
-6. Implement one focused change.
-7. Review the complete resulting file.
-8. Run relevant syntax and static checks.
-9. Run targeted regression tests.
-10. Record actual results.
-11. Update documentation when behavior or architecture changes.
-12. Mark the task Verified only after acceptance criteria pass.
-13. Proceed to the next milestone.
-
-Change requirements
-
-- Prefer complete, production-ready file replacements when modifying individual scripts.
-- Preserve unrelated functionality.
-- Do not remove existing assets without an explicit architectural reason.
-- Avoid broad changes that combine unrelated milestones.
-- Do not repeat tests unnecessarily when valid evidence already exists.
-- Re-run affected tests after changing relevant behavior.
-- Never claim a test passed unless it was executed successfully.
-- Record blocked or deferred work with a reason.
-
-Review summary
-
-Each completed implementation milestone should report:
-
-- Files changed.
-- Problems corrected.
-- Behavior preserved.
-- Potential breaking changes.
-- Tests executed.
-- Actual test results.
-- Remaining risks.
-- Next recommended task.
-
----
-
-19. Progress tracking
-
-Maintain progress using the status definitions in Section 1.
-
-A milestone is not complete simply because all its files have been reviewed.
-
-Progress register
-
-Milestone| Workstream| Status
-M0| Repository baseline| Under review
-M1| CI foundation| Not started
-M2| Preset integrity| Under review
-M3| Static shell audit| Under review
-M4| Preset and module integrity| Under review
-M5| Installer safety and reliability| Under review
-M6| Dotfiles integration| Implemented; verification required
-M7| Hardware and service reliability| Under review
-M8| Installation manifest and uninstaller| Not started
-M9| Automated testing| Under review
-M10| Documentation| Under review
-M11| Release readiness| Not started
-
-«Status values are planning indicators, not test results. Update them only when evidence supports the change.»
-
-Evidence register
-
-For every Verified milestone, record:
-
-- Commit SHA.
-- Date verified.
-- Commands executed.
-- Test results.
-- Relevant CI run.
-- Remaining limitations.
-
----
-
-20. Definition of Done
-
-A task is complete only when:
-
-- [ ] The implementation meets its stated responsibility.
-- [ ] Repository ownership boundaries are respected.
-- [ ] Existing supported behavior is preserved.
-- [ ] Error handling is explicit.
-- [ ] Security and user-data implications are reviewed.
-- [ ] Syntax and static checks pass where applicable.
-- [ ] Relevant regression tests pass.
-- [ ] No unrelated behavior is unintentionally changed.
-- [ ] Documentation is updated where required.
-- [ ] Actual verification evidence is recorded.
-
-A milestone is complete only when all required tasks and acceptance criteria are Verified.
-
-A release is production-ready only when the release acceptance criteria in M11 are satisfied.
-
----
-
-Engineering principle: Build deliberately. Preserve ownership. Validate every change. Protect the user's system. Never confuse implementation with verification.
+## Out of scope (explicitly not planned)
+
+- A full transactional rollback / undo for the installer.
+- A complete uninstaller that reverses bootloader and initramfs changes.
+- Auditing or vouching for the contents of the external `archdotfiles` repo.
+- Running the installer as root.
