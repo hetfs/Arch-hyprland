@@ -3,15 +3,20 @@
 # HETFS Arch-Hyprland Installer
 # Pokemon Color Scripts
 #
+# Minimum Bash: 4.4
+#
 # Responsibilities:
 # - Install pokemon-colorscripts-git from the AUR.
-# - Verify package installation and executable ownership.
-# - Report the command required for Zsh integration.
+# - Verify package installation.
+# - Verify executable availability and package ownership.
+# - Report the command required for optional Zsh integration.
 #
 # Configuration ownership:
-# - User-level Zsh configuration belongs to hetfs/archdotfiles.
-# - This module must not modify ~/.zshrc.
-# - Fastfetch configuration belongs to its canonical configuration source.
+# - hetfs/shell-config owns Zsh configuration.
+# - hetfs/archdotfiles owns Arch-specific application dotfiles
+#   without a dedicated canonical configuration repository.
+# - Fastfetch configuration belongs to its canonical owner.
+# - This module must not modify ~/.zshrc or ~/.zprofile.
 #
 # Parent installer owns:
 # - Logging and output capture.
@@ -29,6 +34,11 @@
 # Usage:
 #   ./zsh_pokemon.sh
 #   ./zsh_pokemon.sh --help
+#
+# Security:
+# - AUR packages execute build and installation scripts.
+# - Review the package and its build files before installation.
+# - Existing user shell configuration is never modified.
 #
 
 set -Eeuo pipefail
@@ -88,6 +98,12 @@ load_shared_library() {
         return 1
     fi
 
+    if ! declare -F validate_package_name >/dev/null 2>&1; then
+        printf '%s Shared library does not provide validate_package_name.\n' \
+            "${ERROR}" >&2
+        return 1
+    fi
+
     return 0
 }
 
@@ -100,7 +116,7 @@ show_help() {
 Usage:
   ${SCRIPT_NAME} [OPTIONS]
 
-Install Pokemon Color Scripts.
+Install Pokemon Color Scripts from the AUR.
 
 Options:
   -h, --help    Display this help message.
@@ -108,8 +124,11 @@ Options:
 Package:
   ${PACKAGE}
 
+Executable:
+  ${EXECUTABLE}
+
 Zsh integration:
-  This module does not modify ~/.zshrc.
+  This module does not modify ~/.zshrc or ~/.zprofile.
 
   Add the following command to your canonical Zsh configuration
   if you want Pokemon Color Scripts to run during shell startup:
@@ -117,8 +136,10 @@ Zsh integration:
   ${POKEMON_COMMAND}
 
 Configuration ownership:
-  User-level Zsh configuration belongs to hetfs/archdotfiles.
-  Fastfetch configuration is managed separately.
+  Zsh configuration: hetfs/shell-config
+  Arch-specific application dotfiles: hetfs/archdotfiles
+
+Fastfetch configuration is managed separately.
 
 The parent installer owns logging, package database
 synchronization, system updates, AUR helper selection,
@@ -158,8 +179,6 @@ parse_arguments() {
 # ============================================================
 
 validate_environment() {
-    local command_name
-
     if [[ ! -f /etc/arch-release ]]; then
         printf '%s This installer supports Arch Linux only.\n' \
             "${ERROR}" >&2
@@ -174,12 +193,14 @@ validate_environment() {
         return 1
     fi
 
-    for command_name in \
-        pacman \
-        realpath
-    do
-        require_command "${command_name}" || return 1
-    done
+    require_command pacman || return 1
+    require_command realpath || return 1
+
+    if ! validate_package_name "${PACKAGE}"; then
+        printf '%s Invalid package name: %s\n' \
+            "${ERROR}" "${PACKAGE}" >&2
+        return 1
+    fi
 
     return 0
 }
@@ -219,9 +240,12 @@ resolve_aur_helper() {
         return 1
     fi
 
-    printf '%s Using AUR helper: %s\n' "${INFO}" "${helper}"
+    # Keep standard output reserved for the resolved executable name.
+    printf '%s Using AUR helper: %s\n' "${INFO}" "${helper}" >&2
 
     printf '%s\n' "${helper}"
+
+    return 0
 }
 
 # ============================================================
@@ -232,12 +256,14 @@ verify_installation() {
     local executable_path
     local package_owner
 
+    # Return 2 when the package is not installed.
+    # Return 1 when an installed package fails verification.
     if ! pacman -Qq -- "${PACKAGE}" >/dev/null 2>&1; then
         return 2
     fi
 
     executable_path="$(command -v "${EXECUTABLE}")" || {
-        printf '%s Package is installed, but %s is unavailable.\n' \
+        printf '%s Package is installed, but %s is unavailable in PATH.\n' \
             "${ERROR}" "${EXECUTABLE}" >&2
         return 1
     }
@@ -247,6 +273,12 @@ verify_installation() {
             "${ERROR}" >&2
         return 1
     }
+
+    if [[ ! -f "${executable_path}" || ! -x "${executable_path}" ]]; then
+        printf '%s Resolved executable is not an executable regular file: %s\n' \
+            "${ERROR}" "${executable_path}" >&2
+        return 1
+    fi
 
     package_owner="$(pacman -Qqo -- "${executable_path}")" || {
         printf '%s Could not determine executable package ownership.\n' \
@@ -262,6 +294,9 @@ verify_installation() {
 
     printf '%s %s is installed and verified.\n' \
         "${OK}" "${PACKAGE}"
+
+    printf '%s Executable: %s\n' \
+        "${INFO}" "${executable_path}"
 
     return 0
 }
@@ -284,11 +319,15 @@ install_pokemon_colorscripts() {
         existing_status=$?
     fi
 
+    # Do not attempt installation when an installed package has
+    # an invalid executable or ownership state.
     if (( existing_status != 2 )); then
         return 1
     fi
 
     helper="$(resolve_aur_helper)" || return 1
+
+    printf '\n%s Installing package: %s\n' "${INFO}" "${PACKAGE}"
 
     if ! "${helper}" -S --needed --noconfirm "${PACKAGE}"; then
         printf '%s Failed to install %s.\n' \
@@ -313,16 +352,23 @@ install_pokemon_colorscripts() {
 # ============================================================
 
 show_configuration_guidance() {
-    printf '\n%s Zsh integration is not modified by this installer.\n' \
+    printf '\n%s Zsh integration was not modified by this installer.\n' \
         "${INFO}"
 
-    printf '%s Add this command to your canonical Zsh configuration:\n\n' \
-        "${INFO}"
+    printf '%s Optional startup command:\n\n' "${INFO}"
 
     printf '    %s\n' "${POKEMON_COMMAND}"
 
-    printf '\n%s Manage the startup command through hetfs/archdotfiles.\n' \
+    printf '\n%s Add the command to your canonical Zsh configuration.\n' \
         "${INFO}"
+
+    printf '%s Configuration owner: hetfs/shell-config\n' \
+        "${INFO}"
+
+    printf '%s https://github.com/hetfs/shell-config\n' \
+        "${INFO}"
+
+    return 0
 }
 
 # ============================================================
@@ -348,4 +394,10 @@ main() {
     return 0
 }
 
-main "$@"
+# ============================================================
+# Entrypoint
+# ============================================================
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
