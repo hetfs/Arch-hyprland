@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
 #
 # HETFS Arch-Hyprland Installer
-# Zsh and Oh My Zsh
+# Zsh and Oh My Zsh runtime
+#
+# Minimum Bash: 4.4
 #
 # Responsibilities:
-# - Install Zsh and its supporting packages.
-# - Install Oh My Zsh.
-# - Install Oh My Zsh plugins.
-# - Install HETFS Zsh configuration when appropriate.
-# - Optionally change the user's default shell.
+# - Install Zsh and its supporting system packages.
+# - Install or validate the Oh My Zsh framework.
+# - Install or validate the selected Oh My Zsh plugin sources.
+# - Optionally change the user's default login shell.
+#
+# Configuration ownership:
+# - hetfs/shell-config owns Bash, Zsh, Fish, and Yazi configuration.
+# - hetfs/archdotfiles owns Arch-specific application dotfiles
+#   that do not have a dedicated canonical configuration repository.
+# - Arch-Hyprland owns system provisioning and runtime dependencies.
+#
+# The following legacy assets are intentionally preserved in the
+# Arch-Hyprland repository but are not deployed by this installer:
+# - assets/.zshrc
+# - assets/.zprofile
+# - assets/add_zsh_theme/
+#
+# The canonical shell configuration repository is responsible for
+# deploying and maintaining the user's Zsh configuration.
 #
 # Parent installer owns:
 # - Logging and output capture.
@@ -24,15 +40,14 @@
 #
 # Usage:
 #   ./zsh.sh
-#   ./zsh.sh --replace-config
 #   ./zsh.sh --set-default-shell
-#   ./zsh.sh --replace-config --set-default-shell
 #   ./zsh.sh --help
 #
 # Security:
 # - Oh My Zsh and its plugins execute shell code.
 # - Review upstream repositories before installation.
-# - Existing user configuration is preserved by default.
+# - Existing user configuration is never modified.
+# - Existing framework and plugin installations are validated.
 #
 
 set -Eeuo pipefail
@@ -66,13 +81,16 @@ readonly REPOSITORY_DIR="$(
         pwd -P
 )"
 
-readonly ASSETS_DIR="${REPOSITORY_DIR}/assets"
-
 readonly SHARED_FUNCTIONS="${SCRIPT_DIR}/Global_functions.sh"
 
-readonly OMZ_DIRECTORY="${HOME:-}/.oh-my-zsh"
+readonly USER_HOME="${HOME:-}"
+readonly OMZ_DIRECTORY="${USER_HOME}/.oh-my-zsh"
 
-readonly ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-${HOME:-}/.oh-my-zsh/custom}"
+# Respect an explicitly configured Oh My Zsh custom directory.
+# Otherwise, use the framework's standard custom directory.
+readonly ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-${OMZ_DIRECTORY}/custom}"
+
+readonly ZSH_PLUGIN_DIRECTORY="${ZSH_CUSTOM_DIR}/plugins"
 
 # ============================================================
 # Configuration
@@ -103,13 +121,13 @@ readonly -A ZSH_PLUGIN_MARKERS=(
     [zsh-syntax-highlighting]="zsh-syntax-highlighting.zsh"
 )
 
+readonly OMZ_REPOSITORY="https://github.com/ohmyzsh/ohmyzsh.git"
+
 # ============================================================
 # Runtime state
 # ============================================================
 
-REPLACE_CONFIG=false
 SET_DEFAULT_SHELL=false
-
 ACTIVE_STAGE=""
 
 # ============================================================
@@ -130,6 +148,8 @@ load_shared_library() {
         printf '[ERROR] Failed to load shared functions.\n' >&2
         return 1
     }
+
+    return 0
 }
 
 # ============================================================
@@ -164,11 +184,9 @@ show_help() {
 Usage:
   ${SCRIPT_NAME} [OPTIONS]
 
-Install Zsh, Oh My Zsh, and selected plugins.
+Install Zsh, Oh My Zsh, and selected plugin runtime dependencies.
 
 Options:
-  --replace-config       Back up and replace existing .zshrc
-                         and .zprofile files.
   --set-default-shell    Change the user's login shell to Zsh.
   -h, --help             Display this help message.
 
@@ -181,13 +199,20 @@ Installed packages:
   zsh
   zsh-completions
 
-Installed plugins:
+Installed runtime components:
+  Oh My Zsh
   zsh-autosuggestions
   zsh-syntax-highlighting
 
-Configuration:
-  Existing user configuration is preserved by default.
-  Configuration is replaced only with --replace-config.
+Configuration ownership:
+  Zsh configuration is maintained by hetfs/shell-config.
+  Arch-Hyprland does not deploy .zshrc or .zprofile.
+  Arch-Hyprland does not deploy custom Oh My Zsh themes.
+
+Existing user configuration is preserved.
+
+The legacy --replace-config option is no longer supported.
+Use the canonical shell-config deployment workflow instead.
 
 The parent installer owns logging, package database
 synchronization, system updates, and execution order.
@@ -201,12 +226,16 @@ EOF
 parse_arguments() {
     while (($#)); do
         case "$1" in
-            --replace-config)
-                REPLACE_CONFIG=true
-                ;;
-
             --set-default-shell)
                 SET_DEFAULT_SHELL=true
+                ;;
+
+            --replace-config)
+                printf '%s Configuration deployment is no longer owned by Arch-Hyprland.\n' \
+                    "${ERROR}" >&2
+                printf '%s Manage Zsh configuration through hetfs/shell-config.\n' \
+                    "${INFO}" >&2
+                return 2
                 ;;
 
             -h|--help)
@@ -244,14 +273,15 @@ validate_environment() {
 
     require_not_root || return 1
 
-    if [[ -z "${HOME:-}" || ! -d "${HOME}" ]]; then
+    if [[ -z "${USER_HOME}" || ! -d "${USER_HOME}" ]]; then
         printf '%s HOME is unset or does not exist.\n' \
             "${ERROR}" >&2
         return 1
     fi
 
-    if [[ "${ZSH_CUSTOM_DIR}" != /* ]]; then
-        printf '%s ZSH_CUSTOM must be an absolute path.\n' \
+    if [[ "${ZSH_CUSTOM_DIR}" != /* ||
+          "${ZSH_CUSTOM_DIR}" == "/" ]]; then
+        printf '%s ZSH_CUSTOM must be a valid absolute directory path.\n' \
             "${ERROR}" >&2
         return 1
     fi
@@ -263,11 +293,12 @@ validate_environment() {
         mktemp \
         mkdir \
         rm \
-        cp \
         mv \
-        chmod \
-        date \
-        realpath
+        realpath \
+        chsh \
+        getent \
+        id \
+        grep
     do
         require_command "${command_name}" || return 1
     done
@@ -295,6 +326,12 @@ validate_packages() {
             printf '%s Invalid package name: %s\n' \
                 "${ERROR}" "${package}" >&2
             return 1
+        fi
+
+        # An installed package does not need to be present in the
+        # currently configured sync databases.
+        if pacman -Qq -- "${package}" >/dev/null 2>&1; then
+            continue
         fi
 
         if ! pacman -Si -- "${package}" >/dev/null 2>&1; then
@@ -345,7 +382,7 @@ install_required_packages() {
 # ============================================================
 
 ensure_directory() {
-    local directory="$1"
+    local directory="${1:-}"
 
     if [[ -z "${directory}" || "${directory}" == "/" ]]; then
         printf '%s Refusing to create an invalid directory path.\n' \
@@ -366,30 +403,68 @@ ensure_directory() {
     fi
 
     if [[ ! -d "${directory}" ]]; then
-        mkdir -p -- "${directory}" || {
+        if ! mkdir -p -- "${directory}"; then
             printf '%s Failed to create directory: %s\n' \
                 "${ERROR}" "${directory}" >&2
             return 1
-        }
+        fi
     fi
 
     return 0
 }
 
 # ============================================================
-# Repository validation
+# Git repository validation
 # ============================================================
 
+normalize_github_origin() {
+    local origin="${1:-}"
+
+    origin="${origin%/}"
+    origin="${origin%.git}"
+
+    case "${origin}" in
+        https://github.com/*)
+            origin="${origin#https://github.com/}"
+            ;;
+        http://github.com/*)
+            origin="${origin#http://github.com/}"
+            ;;
+        git@github.com:*)
+            origin="${origin#git@github.com:}"
+            ;;
+        ssh://git@github.com/*)
+            origin="${origin#ssh://git@github.com/}"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    printf '%s\n' "${origin}"
+}
+
 validate_repository_installation() {
-    local directory="$1"
-    local marker="$2"
+    local directory="${1:-}"
+    local marker="${2:-}"
+    local expected_origin="${3:-}"
+    local actual_origin
+    local normalized_origin
+    local normalized_expected
+    local repository_root
+
+    if [[ -z "${directory}" ||
+          -z "${marker}" ||
+          -z "${expected_origin}" ]]; then
+        return 1
+    fi
 
     if [[ -L "${directory}" || ! -d "${directory}" ]]; then
         return 1
     fi
 
     if [[ -L "${directory}/.git" ||
-          ! -d "${directory}/.git" ]]; then
+          ! -e "${directory}/.git" ]]; then
         return 1
     fi
 
@@ -398,7 +473,28 @@ validate_repository_installation() {
         return 1
     fi
 
-    return 0
+    repository_root="$(
+        git -C "${directory}" rev-parse --show-toplevel 2>/dev/null
+    )" || return 1
+
+    repository_root="$(realpath -e -- "${repository_root}")" || return 1
+
+    if [[ "${repository_root}" != "$(realpath -e -- "${directory}")" ]]; then
+        return 1
+    fi
+
+    actual_origin="$(
+        git -C "${directory}" remote get-url origin 2>/dev/null
+    )" || return 1
+
+    normalized_origin="$(normalize_github_origin "${actual_origin}")" ||
+        return 1
+
+    normalized_expected="$(
+        normalize_github_origin "${expected_origin}"
+    )" || return 1
+
+    [[ "${normalized_origin}" == "${normalized_expected}" ]]
 }
 
 # ============================================================
@@ -406,15 +502,33 @@ validate_repository_installation() {
 # ============================================================
 
 clone_repository() {
-    local repository="$1"
-    local destination="$2"
-    local marker="$3"
+    local repository="${1:-}"
+    local destination="${2:-}"
+    local marker="${3:-}"
+    local expected_origin="${4:-}"
 
     local parent
     local name
+    local staged_repository
+
+    if [[ -z "${repository}" ||
+          -z "${destination}" ||
+          -z "${marker}" ||
+          -z "${expected_origin}" ]]; then
+        printf '%s Invalid repository installation arguments.\n' \
+            "${ERROR}" >&2
+        return 1
+    fi
 
     parent="$(dirname -- "${destination}")"
     name="$(basename -- "${destination}")"
+
+    if [[ "${destination}" == "/" ||
+          "${destination}" == "${parent}" ]]; then
+        printf '%s Invalid repository destination: %s\n' \
+            "${ERROR}" "${destination}" >&2
+        return 1
+    fi
 
     if [[ -L "${destination}" ]]; then
         printf '%s Refusing to use a symbolic-link destination: %s\n' \
@@ -423,13 +537,17 @@ clone_repository() {
     fi
 
     if [[ -e "${destination}" ]]; then
-        if validate_repository_installation "${destination}" "${marker}"; then
-            printf '%s Already installed: %s\n' "${OK}" "${name}"
+        if validate_repository_installation \
+            "${destination}" "${marker}" "${expected_origin}"; then
+            printf '%s Already installed and validated: %s\n' \
+                "${OK}" "${name}"
             return 0
         fi
 
-        printf '%s Existing directory is not a valid repository installation: %s\n' \
+        printf '%s Existing installation is invalid or has an unexpected origin: %s\n' \
             "${ERROR}" "${destination}" >&2
+        printf '%s Inspect the directory before replacing it manually.\n' \
+            "${INFO}" >&2
         return 1
     fi
 
@@ -443,25 +561,36 @@ clone_repository() {
         return 1
     }
 
+    staged_repository="${ACTIVE_STAGE}/repository"
+
     printf '\n%s Cloning %s.\n' "${INFO}" "${name}"
 
     if ! GIT_TERMINAL_PROMPT=0 \
-        git clone --depth 1 -- "${repository}" \
-            "${ACTIVE_STAGE}/repository"; then
+        git clone --depth 1 -- "${repository}" "${staged_repository}"; then
         printf '%s Failed to clone repository: %s\n' \
             "${ERROR}" "${repository}" >&2
         return 1
     fi
 
     if ! validate_repository_installation \
-        "${ACTIVE_STAGE}/repository" "${marker}"; then
+        "${staged_repository}" "${marker}" "${expected_origin}"; then
         printf '%s Repository validation failed: %s\n' \
             "${ERROR}" "${name}" >&2
         return 1
     fi
 
-    if ! mv -- "${ACTIVE_STAGE}/repository" "${destination}"; then
+    # -T prevents mv from placing the staged directory inside a
+    # destination that appears during installation.
+    # -n prevents replacing a destination created concurrently.
+    if ! mv -T -n -- "${staged_repository}" "${destination}"; then
         printf '%s Could not install repository: %s\n' \
+            "${ERROR}" "${destination}" >&2
+        return 1
+    fi
+
+    if ! validate_repository_installation \
+        "${destination}" "${marker}" "${expected_origin}"; then
+        printf '%s Repository installation could not be verified: %s\n' \
             "${ERROR}" "${destination}" >&2
         return 1
     fi
@@ -474,26 +603,27 @@ clone_repository() {
 
     ACTIVE_STAGE=""
 
-    printf '%s Installed: %s\n' "${OK}" "${name}"
+    printf '%s Installed and validated: %s\n' "${OK}" "${name}"
 
     return 0
 }
 
 # ============================================================
-# Oh My Zsh
+# Oh My Zsh framework
 # ============================================================
 
 install_oh_my_zsh() {
-    printf '\n%s Installing Oh My Zsh.\n' "${INFO}"
+    printf '\n%s Validating Oh My Zsh installation.\n' "${INFO}"
 
     clone_repository \
-        "https://github.com/ohmyzsh/ohmyzsh.git" \
+        "${OMZ_REPOSITORY}" \
         "${OMZ_DIRECTORY}" \
-        "oh-my-zsh.sh"
+        "oh-my-zsh.sh" \
+        "${OMZ_REPOSITORY}"
 }
 
 # ============================================================
-# Oh My Zsh plugins
+# Oh My Zsh plugin runtime dependencies
 # ============================================================
 
 install_zsh_plugins() {
@@ -502,172 +632,35 @@ install_zsh_plugins() {
     local repository
     local marker
 
+    if [[ -L "${ZSH_CUSTOM_DIR}" ]]; then
+        printf '%s ZSH_CUSTOM must not be a symbolic link: %s\n' \
+            "${ERROR}" "${ZSH_CUSTOM_DIR}" >&2
+        return 1
+    fi
+
     ensure_directory "${ZSH_CUSTOM_DIR}" || return 1
+    ensure_directory "${ZSH_PLUGIN_DIRECTORY}" || return 1
 
-    ensure_directory "${ZSH_CUSTOM_DIR}/plugins" || return 1
-
-    printf '\n%s Installing Oh My Zsh plugins.\n' "${INFO}"
+    printf '\n%s Installing Oh My Zsh plugin runtime dependencies.\n' \
+        "${INFO}"
 
     for plugin in "${ZSH_PLUGINS[@]}"; do
-        destination="${ZSH_CUSTOM_DIR}/plugins/${plugin}"
+        destination="${ZSH_PLUGIN_DIRECTORY}/${plugin}"
         repository="${ZSH_PLUGIN_REPOSITORIES[${plugin}]}"
         marker="${ZSH_PLUGIN_MARKERS[${plugin}]}"
 
         if ! clone_repository \
-            "${repository}" "${destination}" "${marker}"; then
-            printf '%s Failed to install plugin: %s\n' \
+            "${repository}" \
+            "${destination}" \
+            "${marker}" \
+            "${repository}"; then
+            printf '%s Failed to install plugin runtime dependency: %s\n' \
                 "${ERROR}" "${plugin}" >&2
             return 1
         fi
     done
 
-    return 0
-}
-
-# ============================================================
-# Configuration installation
-# ============================================================
-
-install_config_file() {
-    local source_file="$1"
-    local destination="$2"
-    local replace="$3"
-
-    local filename
-    local temporary_file
-    local backup_file
-    local timestamp
-
-    filename="$(basename -- "${destination}")"
-
-    if [[ -L "${source_file}" ||
-          ! -f "${source_file}" ||
-          ! -r "${source_file}" ]]; then
-        printf '%s Configuration source is missing or invalid: %s\n' \
-            "${ERROR}" "${source_file}" >&2
-        return 1
-    fi
-
-    if [[ -L "${destination}" ]]; then
-        printf '%s Refusing to replace a symbolic link: %s\n' \
-            "${ERROR}" "${destination}" >&2
-        return 1
-    fi
-
-    if [[ -e "${destination}" && ! -f "${destination}" ]]; then
-        printf '%s Configuration destination is not a regular file: %s\n' \
-            "${ERROR}" "${destination}" >&2
-        return 1
-    fi
-
-    if [[ -f "${destination}" && "${replace}" != true ]]; then
-        printf '%s Preserving existing configuration: %s\n' \
-            "${INFO}" "${filename}"
-        return 0
-    fi
-
-    if [[ -f "${destination}" ]]; then
-        timestamp="$(date '+%Y%m%d%H%M%S')" || return 1
-
-        backup_file="${destination}.backup.${timestamp}.$$"
-
-        if [[ -e "${backup_file}" || -L "${backup_file}" ]]; then
-            printf '%s Backup destination already exists: %s\n' \
-                "${ERROR}" "${backup_file}" >&2
-            return 1
-        fi
-
-        if ! cp -a -- "${destination}" "${backup_file}"; then
-            printf '%s Could not back up %s.\n' \
-                "${ERROR}" "${filename}" >&2
-            return 1
-        fi
-
-        printf '%s Backup created: %s\n' "${OK}" "${backup_file}"
-    fi
-
-    temporary_file="$(
-        mktemp "${HOME}/.${filename}.hetfs.XXXXXX"
-    )" || {
-        printf '%s Could not create temporary configuration file.\n' \
-            "${ERROR}" >&2
-        return 1
-    }
-
-    if ! cp -- "${source_file}" "${temporary_file}"; then
-        rm -f -- "${temporary_file}"
-        printf '%s Could not stage %s.\n' \
-            "${ERROR}" "${filename}" >&2
-        return 1
-    fi
-
-    if ! chmod 0644 "${temporary_file}"; then
-        rm -f -- "${temporary_file}"
-        printf '%s Could not set permissions on %s.\n' \
-            "${ERROR}" "${filename}" >&2
-        return 1
-    fi
-
-    if ! mv -f -- "${temporary_file}" "${destination}"; then
-        rm -f -- "${temporary_file}"
-        printf '%s Could not install %s.\n' \
-            "${ERROR}" "${filename}" >&2
-        return 1
-    fi
-
-    printf '%s Installed configuration: %s\n' "${OK}" "${filename}"
-
-    return 0
-}
-
-install_zsh_configuration() {
-    printf '\n%s Installing Zsh configuration.\n' "${INFO}"
-
-    install_config_file \
-        "${ASSETS_DIR}/.zshrc" \
-        "${HOME}/.zshrc" \
-        "${REPLACE_CONFIG}" || return 1
-
-    install_config_file \
-        "${ASSETS_DIR}/.zprofile" \
-        "${HOME}/.zprofile" \
-        "${REPLACE_CONFIG}" || return 1
-
-    return 0
-}
-
-# ============================================================
-# Additional Oh My Zsh themes
-# ============================================================
-
-install_additional_themes() {
-    local theme_source="${ASSETS_DIR}/add_zsh_theme"
-    local theme_destination="${OMZ_DIRECTORY}/themes"
-
-    if [[ -L "${theme_source}" ]]; then
-        printf '%s Theme source must not be a symbolic link.\n' \
-            "${ERROR}" >&2
-        return 1
-    fi
-
-    if [[ ! -d "${theme_source}" ]]; then
-        printf '%s No additional theme assets found. Skipping.\n' \
-            "${INFO}"
-        return 0
-    fi
-
-    ensure_directory "${theme_destination}" || return 1
-
-    printf '\n%s Installing additional Oh My Zsh themes.\n' "${INFO}"
-
-    # Preserve existing themes. Only missing files are copied.
-    if ! cp -a -n -- "${theme_source}/." "${theme_destination}/"; then
-        printf '%s Failed to install additional themes.\n' \
-            "${ERROR}" >&2
-        return 1
-    fi
-
-    printf '%s Existing theme files were preserved.\n' "${INFO}"
+    printf '%s Plugin runtime dependencies are ready.\n' "${OK}"
 
     return 0
 }
@@ -682,11 +675,6 @@ change_default_shell() {
     local passwd_entry
     local username
     local current_shell
-
-    require_command chsh || return 1
-    require_command getent || return 1
-    require_command id || return 1
-    require_command grep || return 1
 
     zsh_path="$(command -v zsh)" || {
         printf '%s Zsh executable was not found.\n' \
@@ -745,22 +733,26 @@ change_default_shell() {
 }
 
 # ============================================================
-# Configuration warnings
+# Configuration ownership notice
 # ============================================================
 
-report_configuration_warnings() {
-    local theme_file="${OMZ_DIRECTORY}/themes/agnosterzak.zsh-theme"
+report_configuration_ownership() {
+    printf '\n%s Zsh configuration was not deployed or modified.\n' \
+        "${INFO}"
 
-    if [[ ! -f "${theme_file}" ]]; then
-        printf '\n%s The configured agnosterzak theme was not found:\n' \
-            "${WARN}" >&2
-        printf '%s\n' "${theme_file}" >&2
-    fi
+    printf '%s Canonical configuration owner: hetfs/shell-config\n' \
+        "${INFO}"
 
-    if ! command -v fastfetch >/dev/null 2>&1; then
-        printf '\n%s The Zsh configuration may invoke fastfetch, but it is not installed.\n' \
-            "${WARN}" >&2
-    fi
+    printf '%s Arch-Hyprland legacy Zsh assets were left untouched.\n' \
+        "${INFO}"
+
+    printf '%s Review and deploy shell configuration through the canonical repository.\n' \
+        "${NOTE}"
+
+    printf '%s https://github.com/hetfs/shell-config\n' \
+        "${INFO}"
+
+    return 0
 }
 
 # ============================================================
@@ -776,8 +768,8 @@ main() {
 
     validate_packages || return 1
 
-    printf '\n%s\n' 'Zsh and Oh My Zsh Installation'
-    printf '%s\n' '=============================='
+    printf '\n%s\n' 'Zsh and Oh My Zsh Runtime Installation'
+    printf '%s\n' '======================================'
 
     install_required_packages || return 1
 
@@ -789,10 +781,6 @@ main() {
 
     install_zsh_plugins || return 1
 
-    install_additional_themes || return 1
-
-    install_zsh_configuration || return 1
-
     if [[ "${SET_DEFAULT_SHELL}" == true ]]; then
         change_default_shell || return 1
     else
@@ -801,11 +789,17 @@ main() {
             "${INFO}"
     fi
 
-    report_configuration_warnings
+    report_configuration_ownership
 
-    printf '\n%s Zsh installation completed.\n' "${OK}"
+    printf '\n%s Zsh runtime installation completed.\n' "${OK}"
 
     return 0
 }
 
-main "$@"
+# ============================================================
+# Entrypoint
+# ============================================================
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
