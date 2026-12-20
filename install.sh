@@ -20,12 +20,21 @@
 #   - Users retain control over system-wide maintenance.
 #
 # Module contract (install-scripts/*.sh):
-#   - Invoked as:  bash install-scripts/<name>.sh [--dry-run]
+#   - Invoked as: bash install-scripts/<name>.sh [--dry-run]
 #   - Working directory is the repository root; umask is 022.
-#   - Environment: HETFS_AUR_HELPER, HETFS_LOG_DIR, HETFS_NONINTERACTIVE (0|1).
+#   - Environment: HETFS_AUR_HELPER, HETFS_LOG_DIR,
+#     HETFS_NONINTERACTIVE (0|1).
 #   - The lock file descriptor is closed; stdout/stderr are captured by this
 #     script into the session log, so modules must not use dialogs or prompts.
 #   - Exit status: 0 success, non-zero failure.
+#
+# Dotfiles ownership:
+#   - Arch-Hyprland owns system installation and deployment integration.
+#   - User-level HETFS dotfiles are optionally deployed by hetfs/archdotfiles.
+#   - The dots option is OFF unless explicitly enabled.
+#   - When dots is OFF, Arch-Hyprland may install its bundled Fastfetch
+#     fallback, but only when no existing Fastfetch configuration is present.
+#   - Existing user configuration is never overwritten by the fallback.
 #
 # Dry-run contract:
 #   - The only permitted filesystem change is the logging infrastructure
@@ -48,8 +57,6 @@
 
 set -Eeuo pipefail
 IFS=$' \t\n'
-# Children (including sudo-run installers) must create world-readable system
-# files. Private files are created explicitly with a restricted umask below.
 umask 022
 
 # ============================================================
@@ -74,9 +81,9 @@ readonly -a APPROVED_PRESETS=(default.conf minimal.conf gaming.conf)
 
 # Single registry for installable options. Order is execution order.
 # Some options depend on earlier ones:
-#   - nvidia  before nouveau   (driver before blacklist)
-#   - sddm    before sddm_theme
-#   - zsh     before pokemon
+#   - nvidia before nouveau
+#   - sddm before sddm_theme
+#   - zsh before pokemon
 # Do not reorder without updating install_selected_options().
 readonly -a OPTION_KEYS=(
     nvidia nouveau input_group sddm sddm_theme gtk_themes bluetooth
@@ -114,20 +121,20 @@ declare -A OPTION_LABEL=(
     [zsh]="Install Zsh and Oh My Zsh?"
     [pokemon]="Install Pokemon color scripts?"
     [rog]="Install ASUS ROG packages?"
-    [dots]="Install HETFS Hyprland dotfiles?"
+    [dots]="Deploy user configurations from hetfs/archdotfiles?"
 )
 
 readonly -a CORE_SCRIPTS_BEFORE_AUR=(00-base.sh pacman.sh)
 readonly -a CORE_SCRIPTS_AFTER_AUR=(01-hypr-pkgs.sh pipewire.sh fonts.sh hyprland.sh)
 
 # Modules verified to honor --dry-run without modifying the system.
-# Add a module here only after testing it. The installer cannot guarantee
-# the safety of a module merely because it is listed here.
+# Add a module here only after testing it.
 readonly -a DRY_RUN_MODULES=(nvidia.sh nvidia_nouveau.sh)
 
-DISPLAY_MANAGER_LINK="/etc/systemd/system/display-manager.service"
+readonly DISPLAY_MANAGER_LINK="/etc/systemd/system/display-manager.service"
 
 LOG=""
+LOG_DIRECTORY=""
 PRESET_FILE=""
 
 # ============================================================
@@ -164,7 +171,6 @@ sudo_keepalive_pid=""
 # Terminal colors
 # ============================================================
 
-# Plain tags are the default so log lines keep their level without colors.
 OK="[OK]"
 ERROR="[ERROR]"
 NOTE="[NOTE]"
@@ -243,7 +249,12 @@ log_message() {
 }
 
 initialize_logging() {
-    local lock_file="${LOG_DIR}/.installer.lock"
+    local lock_file
+    local resolved_log_dir
+    local directory_owner
+    local directory_mode
+    local lock_owner
+    local lock_mode
 
     if [[ "$LOG_DIR" != /* ]]; then
         printf '[ERROR] HETFS_LOG_DIR must be an absolute path.\n' >&2
@@ -255,12 +266,48 @@ initialize_logging() {
         return 1
     fi
 
-    ( umask 077; mkdir -p -- "$LOG_DIR" )
+    if ! ( umask 077; mkdir -p -- "$LOG_DIR" ); then
+        printf '[ERROR] Unable to create the log directory.\n' >&2
+        return 1
+    fi
 
     if [[ ! -d "$LOG_DIR" || -L "$LOG_DIR" ]]; then
         printf '[ERROR] Invalid log directory.\n' >&2
         return 1
     fi
+
+    if ! resolved_log_dir="$(realpath -e -- "$LOG_DIR")"; then
+        printf '[ERROR] Unable to resolve the log directory.\n' >&2
+        return 1
+    fi
+
+    directory_owner="$(stat -c '%u' -- "$resolved_log_dir")" || {
+        printf '[ERROR] Unable to inspect log directory ownership.\n' >&2
+        return 1
+    }
+
+    directory_mode="$(stat -c '%a' -- "$resolved_log_dir")" || {
+        printf '[ERROR] Unable to inspect log directory permissions.\n' >&2
+        return 1
+    }
+
+    if [[ "$directory_owner" != "$EUID" ]]; then
+        printf '[ERROR] Log directory must be owned by the invoking user.\n' >&2
+        return 1
+    fi
+
+    if [[ ! "$directory_mode" =~ ^[0-7]{3,4}$ ]]; then
+        printf '[ERROR] Unable to validate log directory permissions.\n' >&2
+        return 1
+    fi
+
+    if (( (8#$directory_mode & 0022) != 0 )); then
+        printf '[ERROR] Log directory must not be group-writable or world-writable.\n' >&2
+        return 1
+    fi
+
+    LOG_DIRECTORY="$resolved_log_dir"
+    lock_file="${LOG_DIRECTORY}/.installer.lock"
 
     if [[ -L "$lock_file" ]]; then
         printf '[ERROR] Installer lock must not be a symbolic link.\n' >&2
@@ -272,8 +319,41 @@ initialize_logging() {
         return 1
     fi
 
-    # Create private files with a restrictive umask (no world-readable window).
-    ( umask 077; : >> "$lock_file" )
+    if [[ -e "$lock_file" ]]; then
+        lock_owner="$(stat -c '%u' -- "$lock_file")" || {
+            printf '[ERROR] Unable to inspect installer lock ownership.\n' >&2
+            return 1
+        }
+
+        if [[ "$lock_owner" != "$EUID" ]]; then
+            printf '[ERROR] Installer lock must be owned by the invoking user.\n' >&2
+            return 1
+        fi
+
+        # Existing lock files are private installer-owned files.
+        if ! chmod 600 -- "$lock_file"; then
+            printf '[ERROR] Unable to secure installer lock permissions.\n' >&2
+            return 1
+        fi
+    else
+        ( umask 077; : > "$lock_file" ) || {
+            printf '[ERROR] Unable to create installer lock.\n' >&2
+            return 1
+        }
+    fi
+
+    if [[ -L "$lock_file" || ! -f "$lock_file" ]]; then
+        printf '[ERROR] Invalid installer lock file.\n' >&2
+        return 1
+    fi
+
+    lock_owner="$(stat -c '%u' -- "$lock_file")" || return 1
+    lock_mode="$(stat -c '%a' -- "$lock_file")" || return 1
+
+    if [[ "$lock_owner" != "$EUID" || "$lock_mode" != "600" ]]; then
+        printf '[ERROR] Installer lock ownership or permissions are unsafe.\n' >&2
+        return 1
+    fi
 
     # Acquire the lock before creating the session log.
     exec 9>>"$lock_file"
@@ -283,27 +363,30 @@ initialize_logging() {
         return 1
     fi
 
-    LOG="${LOG_DIR}/01-Hyprland-Install-Scripts-$(date +%Y%m%d-%H%M%S)-${BASHPID}.log"
+    LOG="${LOG_DIRECTORY}/01-Hyprland-Install-Scripts-$(date +%Y%m%d-%H%M%S)-${BASHPID}.log"
 
-    if [[ -L "$LOG" ]]; then
-        printf '[ERROR] Session log must not be a symbolic link.\n' >&2
+    if [[ -L "$LOG" || -e "$LOG" ]]; then
+        printf '[ERROR] Session log path already exists or is unsafe.\n' >&2
         return 1
     fi
 
-    if [[ -e "$LOG" && ! -f "$LOG" ]]; then
-        printf '[ERROR] Session log path is not a regular file.\n' >&2
+    ( umask 077; : > "$LOG" ) || {
+        printf '[ERROR] Unable to create the session log.\n' >&2
         return 1
-    fi
+    }
 
-    ( umask 077; : > "$LOG" )
+    chmod 600 -- "$LOG" || {
+        printf '[ERROR] Unable to secure session log permissions.\n' >&2
+        return 1
+    }
 
-    # Best-effort log rotation. Disabled during dry-run because rotation
-    # deletes existing user data.
+    # Best-effort rotation of this installer's own logs only.
+    # Disabled during dry-run because rotation deletes existing user data.
     if [[ "$DRY_RUN" != true ]]; then
-        find "$LOG_DIR" \
+        find "$LOG_DIRECTORY" \
             -maxdepth 1 \
             -type f \
-            -name '*.log' \
+            -name '01-Hyprland-Install-Scripts-*.log' \
             -mtime +30 \
             -delete 2>/dev/null || true
     fi
@@ -455,6 +538,7 @@ check_required_commands() {
         readlink
         realpath
         sed
+        stat
         tee
         touch
     )
@@ -497,14 +581,11 @@ check_sudo() {
     fi
 }
 
-# Keep the sudo timestamp fresh during long builds so modules never stall on
-# a password prompt in the middle of an installation. If the keepalive is
-# lost, warn visibly on the terminal and record the failure in the session
-# log. Logging failures must never terminate the installer.
 start_sudo_keepalive() {
     (
         while true; do
             sleep 50
+
             if ! sudo -n true 2>/dev/null; then
                 printf '%s sudo keepalive lost; a password prompt may appear.\n' \
                     '[WARN]' >&2
@@ -518,9 +599,11 @@ start_sudo_keepalive() {
 
                 exit 0
             fi
+
             kill -0 "$$" 2>/dev/null || exit 0
         done
     ) &
+
     sudo_keepalive_pid=$!
 }
 
@@ -536,9 +619,6 @@ check_pulseaudio() {
 # Logged command execution
 # ============================================================
 
-# Run a command and tee its output to the session log. The command's
-# exit status is preserved; a failure in the tee pipeline is reported
-# separately so it cannot mask the command's real status.
 run_logged() {
     local command_status=0
     local tee_status=0
@@ -582,9 +662,6 @@ check_system_updates() {
     system_update_status="unknown"
     system_update_details=""
 
-    # Dry-run must not perform filesystem operations outside the logging
-    # infrastructure. checkupdates uses a temporary package database and
-    # may access the network.
     if [[ "$DRY_RUN" == true ]]; then
         log_message "${INFO} [dry-run] System update check skipped."
         return 0
@@ -647,6 +724,7 @@ confirm_system_update_status() {
                 log_message "${WARN} Update status could not be verified; continuing."
                 ;;
         esac
+
         return 0
     fi
 
@@ -739,7 +817,6 @@ initialize_option_state() {
     done
 }
 
-# True if every script of an option exists as a readable regular file.
 option_scripts_available() {
     local key="${1:-}"
     local -a scripts=()
@@ -755,7 +832,6 @@ option_scripts_available() {
     done
 }
 
-# True if the option may be offered or enabled on this system.
 option_offered() {
     local key="${1:-}"
 
@@ -800,8 +876,6 @@ resolve_preset_path() {
     local resolved_path
     local preset_dir_real
 
-    # Normalize: allow bare "default.conf", "presets/default.conf",
-    # or the absolute path to an approved preset.
     case "$preset" in
         "${PRESET_DIR}/"*)
             name="${preset#"${PRESET_DIR}/"}"
@@ -846,7 +920,6 @@ resolve_preset_path() {
         return 1
     fi
 
-    # The resolved candidate must remain inside the resolved preset directory.
     if [[ "$resolved_path" != "$preset_dir_real/"* ]]; then
         log_message "${ERROR} Resolved preset path escapes the preset directory."
         return 1
@@ -874,7 +947,6 @@ load_preset() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         (( line_number += 1 ))
 
-        # Accept Windows CRLF files.
         line="${line%$'\r'}"
 
         [[ "$line" =~ ^[[:space:]]*$ ]] && continue
@@ -901,13 +973,11 @@ load_preset() {
         parsed_values["$key"]="$value"
     done < "$absolute_path"
 
-    # Apply only after the entire file passes validation.
     for key in "${!parsed_values[@]}"; do
         option_state["$key"]="${parsed_values[$key]}"
     done
 
     log_message "${OK} Preset loaded successfully."
-
     return 0
 }
 
@@ -915,8 +985,6 @@ load_preset() {
 # Display manager detection
 # ============================================================
 
-# Print the unit name of the ENABLED display manager (e.g. sddm.service),
-# resolving the display-manager.service alias. Prints nothing if none.
 resolve_display_manager() {
     local target=""
 
@@ -927,8 +995,6 @@ resolve_display_manager() {
     printf '%s' "${target##*/}"
 }
 
-# Collect display managers other than SDDM that are enabled or running.
-# Returns 0 if at least one conflicting manager exists.
 check_display_managers_running() {
     local -a services=(
         gdm.service
@@ -943,8 +1009,6 @@ check_display_managers_running() {
 
     active_services=()
 
-    # Safeguard: the display-manager.service alias may point to a manager
-    # not present in the list above.
     enabled="$(resolve_display_manager)"
 
     if [[ -n "$enabled" && "$enabled" != "sddm.service" ]]; then
@@ -974,8 +1038,6 @@ check_display_managers_running() {
 # Hardware detection
 # ============================================================
 
-# True only for an NVIDIA display device (PCI class 03xx). NVIDIA audio
-# functions and chipset devices do not count.
 detect_nvidia() {
     local devices
 
@@ -994,7 +1056,6 @@ detect_input_group() {
     [[ " ${groups} " == *" input "* ]]
 }
 
-# Disable preset-enabled options that cannot run on this system.
 apply_constraints() {
     local key
 
@@ -1028,7 +1089,6 @@ whiptail_checklist() {
     printf '%s' "$output"
 }
 
-# An empty selection is valid (core installation only).
 parse_selection() {
     local raw="${1:-}"
 
@@ -1062,6 +1122,7 @@ resolve_aur_helper() {
         if [[ -n "$aur_helper_request" && "$aur_helper_request" != "paru" ]]; then
             log_message "${NOTE} --aur-helper ${aur_helper_request} ignored; paru is already installed."
         fi
+
         aur_helper="paru"
         log_message "${OK} Existing AUR helper detected: paru"
         return 0
@@ -1071,6 +1132,7 @@ resolve_aur_helper() {
         if [[ -n "$aur_helper_request" && "$aur_helper_request" != "yay" ]]; then
             log_message "${NOTE} --aur-helper ${aur_helper_request} ignored; yay is already installed."
         fi
+
         aur_helper="yay"
         log_message "${OK} Existing AUR helper detected: yay"
         return 0
@@ -1168,6 +1230,7 @@ validate_script_files() {
             return 1
         fi
 
+        option_scripts=()
         read -r -a option_scripts <<< "${OPTION_SCRIPTS[$option]}"
         required_scripts+=("${option_scripts[@]}")
     done
@@ -1183,10 +1246,6 @@ validate_script_files() {
 # Sub-script execution
 # ============================================================
 
-# execute_script SCRIPT [ARGS...]
-# Runs a module following the module contract documented in the header.
-# The module's exit status is preserved; a tee failure is reported
-# separately so it cannot mask the module's real status.
 execute_script() {
     local script="${1:-}"
     shift || true
@@ -1213,12 +1272,10 @@ execute_script() {
 
     log_message "${INFO} Executing: ${script} ${args[*]}"
 
-    # The parent captures child output and owns the log.
-    # LOG is deliberately not exported; the lock descriptor is closed.
     if (
         cd "$SCRIPT_DIR" &&
         HETFS_AUR_HELPER="$aur_helper" \
-        HETFS_LOG_DIR="$LOG_DIR" \
+        HETFS_LOG_DIR="$LOG_DIRECTORY" \
         HETFS_NONINTERACTIVE="$([[ "$NON_INTERACTIVE" == true ]] && printf 1 || printf 0)" \
         bash "$script_path" "${args[@]}"
     ) 9>&- 2>&1 | tee -a "$LOG"; then
@@ -1244,7 +1301,6 @@ execute_script() {
     return 0
 }
 
-# Core modules: any failure stops the installation.
 run_required() {
     if ! execute_script "$@"; then
         log_message "${ERROR} Required module failed: ${1}. Stopping the installation."
@@ -1253,7 +1309,6 @@ run_required() {
     fi
 }
 
-# Run every module of an option; stop at the first failing module.
 run_option_modules() {
     local option="${1:-}"
     local -a scripts=()
@@ -1335,7 +1390,6 @@ build_checklist() {
     done
 }
 
-# Non-interactive selection: every enabled option, in registry order.
 options_from_state() {
     local key
 
@@ -1379,14 +1433,14 @@ select_options() {
         fi
 
         if ! has_option dots && option_offered dots; then
-            if ! whiptail --title "HETFS Hyprland Dotfiles" \
+            if ! whiptail --title "Optional Dotfiles Deployment" \
                 --yesno \
-                "You have not selected the HETFS Hyprland dotfiles.\n\nContinue without them?" \
-                12 75; then
+                "You have not selected the optional hetfs/archdotfiles deployment.\n\nArch-Hyprland will continue without deploying HETFS user configurations. Its bundled Fastfetch default may still be installed if you do not already have a Fastfetch configuration.\n\nContinue without archdotfiles?" \
+                16 78; then
                 continue
             fi
 
-            log_message "${WARN} Continuing without HETFS dotfiles."
+            log_message "${INFO} Continuing without the optional archdotfiles deployment."
         fi
 
         confirmation="You have selected:\n\n"
@@ -1468,21 +1522,60 @@ install_selected_options() {
 }
 
 # ============================================================
-# Fastfetch assets
+# Fastfetch fallback configuration
 # ============================================================
 
-install_fastfetch_assets() {
+fastfetch_configuration_exists() {
+    local config_directory="${1:-}"
+    local config_name
+
+    # Fastfetch supports JSONC and other configuration formats.
+    # Treat any of these standard configuration files as user-owned.
+    local -a config_names=(
+        config.jsonc
+        config.json
+        config.yaml
+        config.yml
+        config.toml
+    )
+
+    for config_name in "${config_names[@]}"; do
+        if [[ -e "${config_directory}/${config_name}" ||
+              -L "${config_directory}/${config_name}" ]]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+install_fastfetch_default() {
     local source="${ASSETS_DIR}/fastfetch"
+    local source_config="${source}/config.jsonc"
     local config_root="${HOME}/.config"
     local destination="${config_root}/fastfetch"
 
-    if [[ ! -e "$source" && ! -L "$source" ]]; then
-        log_message "${WARN} Fastfetch assets are absent. Skipping asset installation."
+    # The external dotfiles repository owns user configuration when selected.
+    # Do not deploy a competing fallback, even if its deployment reports a
+    # failure. The user can resolve that deployment separately.
+    if has_option dots; then
+        log_message "${INFO} Fastfetch fallback skipped; archdotfiles deployment was selected."
         return 0
     fi
 
-    if [[ -L "$source" || ! -d "$source" ]]; then
-        log_message "${ERROR} Fastfetch asset source is not a regular directory."
+    # The fallback is only relevant when Fastfetch is installed.
+    if ! command -v fastfetch >/dev/null 2>&1; then
+        log_message "${INFO} Fastfetch is not installed; default configuration skipped."
+        return 0
+    fi
+
+    if [[ ! -d "$source" || -L "$source" ]]; then
+        log_message "${WARN} Fastfetch default asset directory is unavailable: ${source}"
+        return 0
+    fi
+
+    if [[ ! -f "$source_config" || -L "$source_config" || ! -r "$source_config" ]]; then
+        log_message "${ERROR} Fastfetch default config.jsonc is missing or invalid."
         return 1
     fi
 
@@ -1491,30 +1584,50 @@ install_fastfetch_assets() {
         return 1
     fi
 
+    if [[ -e "$config_root" && ! -d "$config_root" ]]; then
+        log_message "${ERROR} User configuration path is not a directory."
+        return 1
+    fi
+
     if [[ -L "$destination" ]]; then
-        log_message "${ERROR} Fastfetch destination must not be a symbolic link."
+        log_message "${ERROR} Fastfetch configuration directory must not be a symbolic link."
         return 1
     fi
 
     if [[ -e "$destination" && ! -d "$destination" ]]; then
-        log_message "${ERROR} Fastfetch destination is not a directory."
+        log_message "${ERROR} Fastfetch configuration path is not a directory."
         return 1
     fi
 
-    if [[ "$DRY_RUN" == true ]]; then
-        log_message "${INFO} [dry-run] Would install missing Fastfetch assets to ${destination}"
+    if [[ -d "$destination" ]] && fastfetch_configuration_exists "$destination"; then
+        log_message "${INFO} Existing Fastfetch configuration detected; preserving user configuration."
         return 0
     fi
 
-    log_message "${INFO} Installing missing Fastfetch assets..."
+    if [[ "$DRY_RUN" == true ]]; then
+        log_message "${INFO} [dry-run] Would install missing Fastfetch defaults to ${destination}"
+        return 0
+    fi
 
-    mkdir -p -- "$destination"
+    log_message "${INFO} Installing the bundled Fastfetch default configuration..."
 
-    # Never overwrite existing user files.
-    cp -a --update=none -- "${source}/." "$destination/"
+    if ! mkdir -p -- "$destination"; then
+        log_message "${ERROR} Unable to create Fastfetch configuration directory."
+        return 1
+    fi
 
-    log_message "${OK} Fastfetch assets processed."
+    # Copy only missing assets. Existing files are never overwritten.
+    if ! cp -a --update=none -- "${source}/." "$destination/"; then
+        log_message "${ERROR} Failed to install Fastfetch default assets."
+        return 1
+    fi
 
+    if [[ ! -f "${destination}/config.jsonc" ]]; then
+        log_message "${ERROR} Fastfetch default configuration was not installed."
+        return 1
+    fi
+
+    log_message "${OK} Fastfetch default configuration installed."
     return 0
 }
 
@@ -1559,6 +1672,13 @@ Preset files support only KEY=ON and KEY=OFF assignments.
 Preset files must be regular files in the repository presets directory.
 Symbolic-link presets are not permitted.
 
+Dotfiles:
+  User-level HETFS configurations are optional.
+  Select the dots option to deploy configurations from hetfs/archdotfiles.
+  When dots is not selected, Arch-Hyprland may install its bundled Fastfetch
+  default if Fastfetch is installed and no existing Fastfetch configuration
+  is detected. Existing user configuration is preserved.
+
 System update policy:
   The installer does not perform full system upgrades.
   Run 'sudo pacman -Syu' yourself when appropriate.
@@ -1584,6 +1704,7 @@ usage_error() {
 
 parse_arguments() {
     local preset_seen=false
+    local aur_helper_seen=false
 
     while (( $# > 0 )); do
         case "$1" in
@@ -1599,13 +1720,22 @@ parse_arguments() {
                 shift 2
                 ;;
             --aur-helper)
-                (( $# >= 2 )) || usage_error "--aur-helper requires a value."
+                [[ "$aur_helper_seen" != true ]] ||
+                    usage_error "--aur-helper may only be specified once."
+
+                (( $# >= 2 )) && [[ -n "$2" ]] ||
+                    usage_error "--aur-helper requires a value."
 
                 case "$2" in
-                    yay|paru) aur_helper_request="$2" ;;
-                    *) usage_error "--aur-helper must be yay or paru." ;;
+                    yay|paru)
+                        aur_helper_request="$2"
+                        ;;
+                    *)
+                        usage_error "--aur-helper must be yay or paru."
+                        ;;
                 esac
 
+                aur_helper_seen=true
                 shift 2
                 ;;
             --dry-run)
@@ -1630,7 +1760,6 @@ parse_arguments() {
         esac
     done
 
-    # Evaluated after parsing so flag order does not matter.
     if [[ "$IGNORE_UPDATES" == true && "$NON_INTERACTIVE" != true ]]; then
         printf '[WARN] --ignore-updates has no effect without --yes.\n' >&2
     fi
@@ -1650,6 +1779,7 @@ print_plan() {
 
     for option in "${OPTION_KEYS[@]}"; do
         if has_option "$option"; then
+            scripts=()
             read -r -a scripts <<< "${OPTION_SCRIPTS[$option]}"
             plan+=("${scripts[@]}")
         fi
@@ -1685,7 +1815,6 @@ main() {
         log_message "${NOTE} Dry-run mode: the system will not be modified."
     fi
 
-    # Configuration errors are reported before any privileged operation.
     if [[ -n "$PRESET_FILE" ]]; then
         if ! load_preset "$PRESET_FILE"; then
             log_message "${ERROR} Preset validation failed."
@@ -1743,8 +1872,8 @@ main() {
 
         whiptail --title "ARCH - HYPRLAND INSTALL SCRIPT" \
             --msgbox \
-            "Welcome to HETFS Arch-Hyprland!\n\nThis installer installs and configures Hyprland and selected components.\n\nIt does not perform full system upgrades.\n\nOn virtual machines, enable 3D acceleration where available." \
-            15 75
+            "Welcome to HETFS Arch-Hyprland!\n\nThis installer installs and configures Hyprland and selected components.\n\nUser-level HETFS dotfiles are optional and can be deployed from hetfs/archdotfiles.\n\nIt does not perform full system upgrades.\n\nOn virtual machines, enable 3D acceleration where available." \
+            17 78
     fi
 
     confirm_system_update_status
@@ -1838,10 +1967,12 @@ main() {
     install_selected_options
 
     # --------------------------------------------------------
-    # Assets
+    # Fastfetch fallback
     # --------------------------------------------------------
 
-    install_fastfetch_assets || failed_modules+=("fastfetch-assets")
+    if ! install_fastfetch_default; then
+        failed_modules+=("fastfetch-default")
+    fi
 
     # --------------------------------------------------------
     # Final verification
@@ -1863,7 +1994,7 @@ main() {
     # --------------------------------------------------------
 
     if [[ "$DRY_RUN" == true ]]; then
-        log_message "${OK} Dry run complete. No system installation or configuration changes were made."
+        log_message "${OK} Dry run complete. No system installation or user configuration changes were made."
         log_message "${NOTE} Logging infrastructure was created or updated."
     elif pacman -Qq hyprland >/dev/null 2>&1 ||
          pacman -Qq hyprland-git >/dev/null 2>&1; then
@@ -1942,7 +2073,6 @@ main() {
 # Entrypoint
 # ============================================================
 
-# Run only when executed, so the functions can be sourced for testing.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     main "$@"
 fi
