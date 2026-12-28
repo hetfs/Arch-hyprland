@@ -2,12 +2,13 @@
 # │ H │ │ E │ │ T │ │ F │ │ S │
 # └───┘ └───┘ └───┘ └───┘ └───┘
 # ===========================================================
-# HETFS LTD. Code for a Brighter Future
+# HETFS LTD.
+# Code for a Brighter Future
 # https://github.com/hetfs/dotfiles
 # ===========================================================
 #
-# EditorConfig Reference:
-# https://editorconfig.org
+# EditorConfig References:
+# https://editorconfig.org/
 # https://spec.editorconfig.org/
 # ===========================================================
 
@@ -26,9 +27,17 @@ indent_size = 4
 max_line_length = 160
 
 # -----------------------------------------------------------
-# Python, C, C++, and Grammar Files
+# C and C++ Source Files
 # -----------------------------------------------------------
-[*.{py,c,cpp,h,gram}]
+[*.{c,h,cc,cpp,cxx,hpp,hxx}]
+indent_style = space
+indent_size = 4
+max_line_length = 80
+
+# -----------------------------------------------------------
+# Python and Grammar Files
+# -----------------------------------------------------------
+[*.{py,gram}]
 indent_style = space
 indent_size = 4
 
@@ -40,7 +49,7 @@ indent_style = space
 indent_size = 3
 
 # -----------------------------------------------------------
-# JavaScript, TypeScript, CSS, and Frontend Files
+# JavaScript, TypeScript, and Frontend Files
 # -----------------------------------------------------------
 [*.{js,jsx,ts,tsx,css,less,sass,scss,vue}]
 indent_style = space
@@ -54,18 +63,18 @@ indent_style = space
 indent_size = 2
 
 # -----------------------------------------------------------
-# Bash and POSIX Shell
+# Shell Scripts
 # -----------------------------------------------------------
 [*.{sh,bash}]
 indent_style = space
 indent_size = 4
-switch_case_indent = true
-binary_next_line = true
 
+# -----------------------------------------------------------
+# Shell Configuration Files
+# -----------------------------------------------------------
 [.bashrc]
 indent_style = space
 indent_size = 4
-
 
 [.bash_profile]
 indent_style = space
